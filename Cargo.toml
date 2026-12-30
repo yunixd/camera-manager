@@ -3,6 +3,6 @@ members = ["crates/canon-ptp", "crates/camera-core", "crates/cli", "src-tauri"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 publish = false
