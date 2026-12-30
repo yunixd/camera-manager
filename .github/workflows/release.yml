@@ -1,9 +1,11 @@
 # Publishes a release when a version tag such as v0.2.0 is pushed.
+# A manual run only builds the archive, to check the build without releasing.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,19 +17,22 @@ concurrency:
 jobs:
   # Runs the dependencies' build scripts, so it gets no write access or secrets.
   build:
-    runs-on: macos-15
+    # Apple silicon runners are often unavailable, so cross-compile on Intel
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
       - name: Check that the tag matches the app version
+        if: github.ref_type == 'tag'
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "::error::tag $GITHUB_REF_NAME does not match version $version"
             exit 1
           fi
+      - run: mise exec -- rustup target add aarch64-apple-darwin
       - run: mise run setup
       - run: mise run test
       - run: mise run package
@@ -39,6 +44,7 @@ jobs:
 
   publish:
     needs: build
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
