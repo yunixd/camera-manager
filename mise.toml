@@ -4,7 +4,7 @@ rust = { version = "1.101.0", components = "rustfmt,clippy" }
 
 [tasks.test]
 description = "Run the tests (no camera needed)"
-run = ["cargo test --workspace", "npm test"]
+run = ["cargo test --workspace", "npm test", "sh scripts/update-cask.test.sh"]
 
 [tasks.lint]
 description = "Check formatting, clippy and types"

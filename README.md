@@ -74,6 +74,16 @@ mise run app    # target/release/bundle/macos/Camera Manager.app
 `mise run shutter` reads the shutter count from the command line without
 changing the clock or any other setting.
 
+## Release
+
+1. Set the new version in `src-tauri/tauri.conf.json`, `Cargo.toml` and
+   `package.json`, and commit.
+2. Push a tag for it, for example `git tag v0.2.0 && git push origin v0.2.0`.
+
+GitHub Actions then tests and builds the app, creates the release and updates
+the cask in [yunixd/homebrew-tap](https://github.com/yunixd/homebrew-tap). It
+writes to the tap with a deploy key stored in the `TAP_DEPLOY_KEY` secret.
+
 ## Data
 
 History and the maintenance log are JSON files in
