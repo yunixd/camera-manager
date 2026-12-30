@@ -53,12 +53,17 @@ So far it has been tested only on the EOS Kiss X4 (550D / Rebel T2i).
 
 ```sh
 brew install yunixd/tap/camera-manager
+```
+
+After installing, run this once to add the app to Applications:
+
+```sh
 ln -sfn "$(brew --prefix)/opt/camera-manager/Camera Manager.app" /Applications/
 ```
 
 Homebrew builds the app on your Mac, which takes a few minutes and needs the
 Xcode command line tools. Node and Rust are installed for the build if they are
-missing. The `ln` line adds the app to Applications and is needed only once.
+missing.
 
 To update, run `brew update && brew upgrade camera-manager`.
 
