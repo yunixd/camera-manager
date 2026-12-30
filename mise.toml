@@ -29,3 +29,7 @@ run = "npm run tauri dev"
 [tasks.app]
 description = "Build Camera Manager.app (target/release/bundle/macos)"
 run = "npm run tauri build"
+
+[tasks.package]
+description = "Build the release archive (target/dist)"
+run = "./scripts/package.sh"
