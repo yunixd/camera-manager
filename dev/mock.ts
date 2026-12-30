@@ -18,14 +18,16 @@ mockIPC(async (command) => {
       return history[0].model;
     case 'get_maintenance':
     case 'add_maintenance':
+    case 'update_maintenance':
     case 'remove_maintenance':
       return [
         {
           id: 1,
           model: history[0].model,
           date: '2026-12-01',
-          kind: 'Sensor cleaning',
-          note: 'Service center',
+          kind: 'Cleaning',
+          note: '',
+          count: 6390,
         },
       ];
     case 'get_history':

@@ -5,4 +5,4 @@ mod json;
 mod maintenance;
 
 pub use history::{Reading, load_history, record_reading};
-pub use maintenance::{Entry, NewEntry, add_entry, load_log, remove_entry};
+pub use maintenance::{Entry, NewEntry, add_entry, load_log, remove_entry, update_entry};

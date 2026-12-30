@@ -13,6 +13,7 @@ fn main() {
             commands::get_history,
             commands::get_maintenance,
             commands::add_maintenance,
+            commands::update_maintenance,
             commands::remove_maintenance,
             commands::read_shutter,
             commands::attached_camera,

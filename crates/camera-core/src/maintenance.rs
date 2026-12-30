@@ -17,6 +17,9 @@ pub struct Entry {
     pub date: String,
     pub kind: String,
     pub note: String,
+    /// Shutter count at the time, if a reading was close enough
+    #[serde(default)]
+    pub count: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -25,6 +28,7 @@ pub struct NewEntry {
     pub date: String,
     pub kind: String,
     pub note: String,
+    pub count: Option<u32>,
 }
 
 pub fn load_log(path: &Path) -> io::Result<Vec<Entry>> {
@@ -39,27 +43,55 @@ fn is_date(date: &str) -> bool {
         })
 }
 
-/// Adds an entry and returns the whole log.
-pub fn add_entry(path: &Path, new: NewEntry) -> io::Result<Vec<Entry>> {
-    let invalid = |why| Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+fn invalid<T>(why: &str) -> io::Result<T> {
+    Err(io::Error::new(io::ErrorKind::InvalidInput, why))
+}
+
+fn check(new: &NewEntry) -> io::Result<()> {
     if !is_date(&new.date) {
         return invalid("Choose a date");
     }
     if new.kind.is_empty() {
         return invalid("Choose what was done");
     }
+    if new.kind == "Other" && new.note.trim().is_empty() {
+        return invalid("Write what was done");
+    }
     if new.note.chars().count() > MAX_NOTE {
         return invalid("The note is too long");
     }
-    let mut log = load_log(path)?;
-    let id = log.iter().map(|e| e.id).max().unwrap_or(0) + 1;
-    log.push(Entry {
+    Ok(())
+}
+
+fn entry(id: u64, new: NewEntry) -> Entry {
+    Entry {
         id,
         model: new.model,
         date: new.date,
         kind: new.kind,
         note: new.note,
-    });
+        count: new.count,
+    }
+}
+
+/// Adds an entry and returns the whole log.
+pub fn add_entry(path: &Path, new: NewEntry) -> io::Result<Vec<Entry>> {
+    check(&new)?;
+    let mut log = load_log(path)?;
+    let id = log.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+    log.push(entry(id, new));
+    json::save(path, &log)?;
+    Ok(log)
+}
+
+/// Replaces the entry with this id and returns the whole log.
+pub fn update_entry(path: &Path, id: u64, new: NewEntry) -> io::Result<Vec<Entry>> {
+    check(&new)?;
+    let mut log = load_log(path)?;
+    let Some(old) = log.iter_mut().find(|e| e.id == id) else {
+        return invalid("That entry no longer exists");
+    };
+    *old = entry(id, new);
     json::save(path, &log)?;
     Ok(log)
 }

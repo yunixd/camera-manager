@@ -12,6 +12,7 @@
   } from './api';
   import Chart from './Chart.svelte';
   import { historyCsv } from './csv';
+  import type { Drafts, Edits } from './drafts';
   import { formatDateTime, formatDrift, formatGigabytes } from './format';
   import Life from './Life.svelte';
   import { alerts } from './life';
@@ -34,6 +35,8 @@
   let status = $state<ShutterResult | null>(null);
   let exported = $state('');
   let tab = $state<'history' | 'maintenance'>('history');
+  const drafts: Drafts = new Map();
+  const edits: Edits = new Map();
 
   getHistory().then(
     (h) => (history = h),
@@ -76,6 +79,8 @@
 
   async function exportHistory() {
     exported = '';
+    // A read can finish while the dialog is open and change the camera shown
+    const readings = own;
     try {
       const path = await save({
         title: 'Export the history',
@@ -83,7 +88,7 @@
         filters: [{ name: 'CSV', extensions: ['csv'] }],
       });
       if (!path) return;
-      await saveCsv(path, historyCsv(history));
+      await saveCsv(path, historyCsv(readings));
       exported = `Exported to ${path}`;
     } catch (e) {
       error = asError(e);
@@ -216,7 +221,7 @@
     <button aria-pressed={tab === 'maintenance'} onclick={() => (tab = 'maintenance')}>
       Maintenance
     </button>
-    {#if tab === 'history' && history.length}
+    {#if tab === 'history' && own.length}
       <span class="space"></span>
       {#if exported}<span class="muted small" role="status">{exported}</span>{/if}
       <button onclick={exportHistory}>Export CSV…</button>
@@ -252,7 +257,7 @@
   <div class="card" hidden={tab !== 'maintenance'}>
     {#if model}
       {#key model}
-        <Maintenance {model} />
+        <Maintenance {model} {drafts} {edits} {history} />
       {/key}
     {:else}
       <p class="muted">Read a camera first. Notes are kept for each model.</p>

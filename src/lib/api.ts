@@ -12,6 +12,8 @@ export interface Entry {
   date: string;
   kind: string;
   note: string;
+  /** Shutter count at the time, if known */
+  count: number | null;
 }
 
 export interface ShutterResult {
@@ -43,8 +45,21 @@ export const getHistory = () => invoke<Reading[]>('get_history');
 export const attachedCamera = () => invoke<string | null>('attached_camera');
 export const identifyCamera = () => invoke<string>('identify_camera');
 export const getMaintenance = () => invoke<Entry[]>('get_maintenance');
-export const addMaintenance = (model: string, date: string, kind: string, note: string) =>
-  invoke<Entry[]>('add_maintenance', { model, date, kind, note });
+export const addMaintenance = (
+  model: string,
+  date: string,
+  kind: string,
+  note: string,
+  count: number | null,
+) => invoke<Entry[]>('add_maintenance', { model, date, kind, note, count });
+export const updateMaintenance = (
+  id: number,
+  model: string,
+  date: string,
+  kind: string,
+  note: string,
+  count: number | null,
+) => invoke<Entry[]>('update_maintenance', { id, model, date, kind, note, count });
 export const removeMaintenance = (id: number) => invoke<Entry[]>('remove_maintenance', { id });
 export const saveCsv = (path: string, contents: string) =>
   invoke<void>('save_csv', { path, contents });

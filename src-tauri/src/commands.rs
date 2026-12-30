@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use camera_core::{
     Entry, NewEntry, Reading, add_entry, load_history, load_log, record_reading, remove_entry,
+    update_entry,
 };
 use canon_ptp::usb::{self, UsbTransport};
 use canon_ptp::{Clock, Error, read_model, read_shutter_count_and_sync};
@@ -242,6 +243,7 @@ pub struct EntryDto {
     date: String,
     kind: String,
     note: String,
+    count: Option<u32>,
 }
 
 fn entries(log: std::io::Result<Vec<Entry>>) -> Result<Vec<EntryDto>, CommandError> {
@@ -254,6 +256,7 @@ fn entries(log: std::io::Result<Vec<Entry>>) -> Result<Vec<EntryDto>, CommandErr
             date: e.date,
             kind: e.kind,
             note: e.note,
+            count: e.count,
         })
         .collect())
 }
@@ -278,14 +281,36 @@ pub fn add_maintenance(
     date: String,
     kind: String,
     note: String,
+    count: Option<u32>,
 ) -> Result<Vec<EntryDto>, CommandError> {
     let new = NewEntry {
         model,
         date,
         kind,
         note,
+        count,
     };
     entries(add_entry(&maintenance_path(&app)?, new))
+}
+
+#[tauri::command]
+pub fn update_maintenance(
+    app: AppHandle,
+    id: u64,
+    model: String,
+    date: String,
+    kind: String,
+    note: String,
+    count: Option<u32>,
+) -> Result<Vec<EntryDto>, CommandError> {
+    let new = NewEntry {
+        model,
+        date,
+        kind,
+        note,
+        count,
+    };
+    entries(update_entry(&maintenance_path(&app)?, id, new))
 }
 
 #[tauri::command]
