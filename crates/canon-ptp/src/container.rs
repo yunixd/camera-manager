@@ -25,6 +25,17 @@ pub(crate) fn command(code: u16, transaction_id: u32, params: &[u32]) -> Vec<u8>
     out
 }
 
+pub(crate) fn data(code: u16, transaction_id: u32, payload: &[u8]) -> Vec<u8> {
+    let length = HEADER_LEN + payload.len();
+    let mut out = Vec::with_capacity(length);
+    out.extend_from_slice(&(length as u32).to_le_bytes());
+    out.extend_from_slice(&DATA.to_le_bytes());
+    out.extend_from_slice(&code.to_le_bytes());
+    out.extend_from_slice(&transaction_id.to_le_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
 pub(crate) fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
 }

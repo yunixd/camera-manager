@@ -1,4 +1,5 @@
-//! Reads the shutter count through Canon EOS vendor events.
+//! Reads the shutter count through Canon EOS vendor events, and can set the
+//! camera clock while it is at it.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +13,10 @@ use crate::{DeviceInfo, Error, Session, Storage, Transport, op};
 const EVENT_PROP_VALUE_CHANGED: u32 = 0xC189;
 const PROP_SHUTTER_COUNTER: u32 = 0xD1AC;
 const PROP_BATTERY_POWER: u32 = 0xD111;
+/// The camera's wall clock, as seconds since 1970 in its own local time
+const PROP_CAMERA_TIME: u32 = 0xD113;
+/// A clock this close is left alone
+const CLOCK_TOLERANCE: i64 = 1;
 /// Maximum number of GetEvent calls per drain
 const MAX_EVENT_READS: u32 = 64;
 /// GeneralError, OperationNotSupported, DevicePropNotSupported
@@ -22,9 +27,21 @@ const DEVICE_BUSY: u16 = 0x2019;
 const ATTEMPTS: u32 = 5;
 const RETRY_WAIT: Duration = Duration::from_millis(50);
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Clock {
+    /// The camera now agrees with the computer. `drift` is how many seconds
+    /// it was ahead (negative: behind) before.
+    Synced { drift: i64 },
+    /// The camera does not offer its clock
+    Unavailable,
+    /// The camera refused the new time
+    Failed(String),
+}
+
 #[derive(Debug)]
 pub struct ShutterReport {
     pub model: String,
+    pub firmware: Option<String>,
     /// None if the camera did not report the value. Never guessed.
     pub count: Option<u32>,
     /// Raw bytes of the counter property (for checking on real hardware)
@@ -34,6 +51,8 @@ pub struct ShutterReport {
     /// None if not reported
     pub battery: Option<&'static str>,
     pub storage: Option<Storage>,
+    /// None if setting the clock was not asked for
+    pub clock: Option<Clock>,
     /// Set when the value was read but restoring the mode failed
     pub restore_error: Option<Error>,
 }
@@ -44,6 +63,8 @@ struct Found {
     seen: BTreeSet<u32>,
     battery: Option<&'static str>,
     storage: Option<Storage>,
+    camera_time: Option<u32>,
+    clock: Option<Clock>,
 }
 
 /// The values the camera uses are steps, not a percentage
@@ -80,6 +101,9 @@ fn collect(mut bytes: &[u8], found: &mut Found) -> Result<usize, Error> {
             if prop == PROP_SHUTTER_COUNTER {
                 found.raw = Some(bytes[12..size].to_vec());
             }
+            if prop == PROP_CAMERA_TIME {
+                found.camera_time = u32_at(&bytes[..size], 12);
+            }
             if prop == PROP_BATTERY_POWER {
                 found.battery = battery_level(&bytes[12..size]);
             }
@@ -112,10 +136,51 @@ fn drain_events<T: Transport>(
     Ok(())
 }
 
+/// Must be called in remote mode. `now` gives the time the camera should show.
+fn sync_clock<T: Transport>(
+    session: &mut Session<T>,
+    info: &DeviceInfo,
+    camera_time: Option<u32>,
+    now: &dyn Fn() -> u32,
+    cancel: &AtomicBool,
+) -> Result<Clock, Error> {
+    let writable = info.operations.contains(&op::EOS_SET_DEVICE_PROP_VALUE_EX);
+    let Some(camera_time) = camera_time.filter(|_| writable) else {
+        return Ok(Clock::Unavailable);
+    };
+    let mut refused = None;
+    for _ in 0..ATTEMPTS {
+        let time = now();
+        let drift = i64::from(camera_time) - i64::from(time);
+        if drift.abs() <= CLOCK_TOLERANCE {
+            return Ok(Clock::Synced { drift });
+        }
+        // Length of the whole record, property, value
+        let data: Vec<u8> = [12, PROP_CAMERA_TIME, time]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        check(cancel)?;
+        match session.write(op::EOS_SET_DEVICE_PROP_VALUE_EX, &data) {
+            Ok(()) => return Ok(Clock::Synced { drift }),
+            Err(e @ Error::Response { code, .. }) => {
+                refused = Some(e.to_string());
+                if code != DEVICE_BUSY {
+                    break;
+                }
+                sleep(RETRY_WAIT);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(Clock::Failed(refused.unwrap_or_default()))
+}
+
 fn read_in_remote_mode<T: Transport>(
     remote: &mut OpenCamera<'_, T>,
     info: &DeviceInfo,
     cancel: &AtomicBool,
+    now: Option<&dyn Fn() -> u32>,
     found: &mut Found,
 ) -> Result<(), Error> {
     // Before the mode switch, while the camera is as the user left it
@@ -157,6 +222,16 @@ fn read_in_remote_mode<T: Transport>(
             op: op::EOS_REQUEST_DEVICE_PROP_VALUE,
             code: DEVICE_BUSY,
         });
+    }
+    if let Some(now) = now {
+        found.clock = Some(
+            match sync_clock(session, info, found.camera_time, now, cancel) {
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
+                // The count is already read, so report it all the same
+                Err(e) => Clock::Failed(e.to_string()),
+                Ok(clock) => clock,
+            },
+        );
     }
     Ok(())
 }
@@ -201,9 +276,28 @@ impl<T: Transport> Drop for OpenCamera<'_, T> {
 }
 
 /// Reads the shutter count over a transport already connected to the camera.
+/// Writes nothing.
 pub fn read_shutter_count<T: Transport>(
     transport: T,
     cancel: &AtomicBool,
+) -> Result<ShutterReport, Error> {
+    read(transport, cancel, None)
+}
+
+/// Like [`read_shutter_count`], and also sets the camera clock to `now` (local
+/// time as seconds since 1970) if it is off.
+pub fn read_shutter_count_and_sync<T: Transport>(
+    transport: T,
+    cancel: &AtomicBool,
+    now: &dyn Fn() -> u32,
+) -> Result<ShutterReport, Error> {
+    read(transport, cancel, Some(now))
+}
+
+fn read<T: Transport>(
+    transport: T,
+    cancel: &AtomicBool,
+    now: Option<&dyn Fn() -> u32>,
 ) -> Result<ShutterReport, Error> {
     let mut session = Session::new(transport);
     check(cancel)?;
@@ -228,7 +322,7 @@ pub fn read_shutter_count<T: Transport>(
         mode_changed: false,
         open: true,
     };
-    let read = read_in_remote_mode(&mut remote, &info, cancel, &mut found);
+    let read = read_in_remote_mode(&mut remote, &info, cancel, now, &mut found);
     let restored = remote.finish();
     drop(remote);
 
@@ -240,6 +334,7 @@ pub fn read_shutter_count<T: Transport>(
         (Err(cause), Ok(())) => Err(cause),
         (Ok(()), restored) => Ok(ShutterReport {
             model: info.model,
+            firmware: Some(info.firmware).filter(|f| !f.is_empty()),
             // Only the 4-byte form is verified, so nothing else is interpreted
             count: found
                 .raw
@@ -250,6 +345,7 @@ pub fn read_shutter_count<T: Transport>(
             seen_props: found.seen,
             battery: found.battery,
             storage: found.storage,
+            clock: found.clock,
             restore_error: restored.err(),
         }),
     }

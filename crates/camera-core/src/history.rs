@@ -1,10 +1,11 @@
 //! Shutter count readings, kept in a JSON file.
 
-use std::fs;
 use std::io;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+
+use crate::json;
 
 const UNCHANGED_INTERVAL: u64 = 24 * 60 * 60;
 
@@ -17,37 +18,21 @@ pub struct Reading {
 }
 
 pub fn load_history(path: &Path) -> io::Result<Vec<Reading>> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("The history file {} is damaged: {e}", path.display()),
-            )
-        }),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(e),
-    }
+    json::load(path, "history")
 }
 
 /// Adds a reading and returns the whole history. A count that has not changed
-/// is recorded at most once a day.
+/// is recorded at most once a day for each model.
 pub fn record_reading(path: &Path, reading: Reading) -> io::Result<Vec<Reading>> {
     let mut history = load_history(path)?;
-    let repeated = history.last().is_some_and(|last| {
-        last.count == reading.count
-            && last.model == reading.model
-            && reading.time.saturating_sub(last.time) < UNCHANGED_INTERVAL
+    let previous = history.iter().rev().find(|r| r.model == reading.model);
+    let repeated = previous.is_some_and(|last| {
+        last.count == reading.count && reading.time.saturating_sub(last.time) < UNCHANGED_INTERVAL
     });
     if repeated {
         return Ok(history);
     }
     history.push(reading);
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    // Write aside and rename, so a crash cannot leave half a file
-    let temp = path.with_extension("json.tmp");
-    fs::write(&temp, serde_json::to_vec_pretty(&history)?)?;
-    fs::rename(&temp, path)?;
+    json::save(path, &history)?;
     Ok(history)
 }

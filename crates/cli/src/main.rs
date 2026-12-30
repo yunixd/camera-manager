@@ -1,11 +1,9 @@
 mod args;
-mod photos;
 
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use args::{Command, USAGE};
-use camera_core::PhotoError;
 use canon_ptp::usb::UsbTransport;
 use canon_ptp::{Error, ShutterReport, read_shutter_count};
 
@@ -25,28 +23,26 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let result = match command {
-        Command::Shutter { verbose } => UsbTransport::open()
-            .and_then(|t| read_shutter_count(t, &CANCEL))
-            .map(|report| print_report(&report, verbose))
-            .map_err(PhotoError::from),
-        Command::Photos { exif } => photos::list(exif, &CANCEL),
-        Command::Exif { files } => photos::show_exif(&files),
-    };
+    let Command::Shutter { verbose } = command;
+    let result = UsbTransport::open().and_then(|t| read_shutter_count(t, &CANCEL));
 
-    result.unwrap_or_else(|e| {
-        eprintln!("Error: {e}");
-        if let PhotoError::Camera(e) = &e
-            && let Some(help) = help_for(e)
-        {
-            eprintln!("\n{help}");
+    match result {
+        Ok(report) => print_report(&report, verbose),
+        Err(e) => {
+            eprintln!("Error: {e}");
+            if let Some(help) = help_for(&e) {
+                eprintln!("\n{help}");
+            }
+            ExitCode::FAILURE
         }
-        ExitCode::FAILURE
-    })
+    }
 }
 
 fn print_report(report: &ShutterReport, verbose: bool) -> ExitCode {
     println!("Model: {}", report.model);
+    if let Some(firmware) = &report.firmware {
+        println!("Firmware: {firmware}");
+    }
     if let Some(battery) = report.battery {
         println!("Battery: {battery}");
     }

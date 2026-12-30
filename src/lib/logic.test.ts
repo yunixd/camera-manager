@@ -1,12 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
-import { formatDateTime, formatSize, niceTicks } from './format';
-import { createQueue } from './queue';
+import { describe, expect, it } from 'vitest';
+import { formatDateTime, niceTicks, formatDrift } from './format';
 
 describe('format', () => {
-  it('shows file sizes in megabytes', () => {
-    expect(formatSize(23_225_945)).toBe('23.2 MB');
-  });
-
   it('shows a reading time as local date and time', () => {
     const seconds = new Date(2026, 11, 30, 9, 5).getTime() / 1000;
     expect(formatDateTime(seconds)).toBe('2026-12-30 09:05');
@@ -19,40 +14,9 @@ describe('format', () => {
   });
 });
 
-describe('queue', () => {
-  const tick = () => new Promise((resolve) => setTimeout(resolve));
-
-  it('runs one job at a time, newest first, and drops withdrawn ones', async () => {
-    const started: string[] = [];
-    let finish = () => {};
-    const job = (name: string) => () => {
-      started.push(name);
-      return new Promise<void>((resolve) => (finish = resolve));
-    };
-    const queue = createQueue();
-    queue.add(job('a'));
-    queue.add(job('b'));
-    const withdraw = queue.add(job('c'));
-    queue.add(job('d'));
-    await tick();
-    expect(started).toEqual(['a']);
-    withdraw();
-    finish();
-    await tick();
-    finish();
-    await tick();
-    expect(started).toEqual(['a', 'd', 'b']);
-  });
-
-  it('keeps going after a job fails', async () => {
-    const queue = createQueue();
-    const next = vi.fn(async () => {});
-    queue.add(async () => {
-      throw new Error('no thumbnail');
-    });
-    queue.add(next);
-    await tick();
-    await tick();
-    expect(next).toHaveBeenCalled();
+describe('clock drift', () => {
+  it('says how far off the camera was', () => {
+    expect(formatDrift(-125)).toBe('2 min 5 s behind');
+    expect(formatDrift(64_830)).toBe('18 h 30 s ahead');
   });
 });

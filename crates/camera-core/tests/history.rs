@@ -61,3 +61,13 @@ fn records_another_camera_even_with_the_same_count() {
     other.model = "Canon EOS 60D".into();
     assert_eq!(record_reading(&path, other).unwrap().len(), 2);
 }
+
+#[test]
+fn keeps_one_unchanged_reading_per_day_for_each_camera() {
+    let path = file("alternating");
+    let mut other = reading(200, 9);
+    other.model = "Canon EOS 60D".into();
+    record_reading(&path, reading(100, 5)).unwrap();
+    record_reading(&path, other).unwrap();
+    assert_eq!(record_reading(&path, reading(300, 5)).unwrap().len(), 2);
+}

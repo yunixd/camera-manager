@@ -14,8 +14,6 @@ pub enum Error {
     Response { op: u16, code: u16 },
     #[error("Unsupported camera: {0}")]
     Unsupported(String),
-    #[error("Cannot write the file: {0}")]
-    Io(String),
     #[error("Cancelled")]
     Cancelled,
     #[error(

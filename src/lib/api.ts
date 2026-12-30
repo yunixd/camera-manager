@@ -6,32 +6,28 @@ export interface Reading {
   model: string;
 }
 
+export interface Entry {
+  id: number;
+  model: string;
+  date: string;
+  kind: string;
+  note: string;
+}
+
 export interface ShutterResult {
   model: string;
+  firmware: string | null;
   count: number | null;
   history: Reading[];
   warning: string | null;
   battery: string | null;
   free: number | null;
   total: number | null;
-}
-
-export interface Photo {
-  id: number;
-  name: string;
-  size: number;
-}
-
-export interface ShootingInfo {
-  takenAt: string | null;
-  aperture: string | null;
-  shutterSpeed: string | null;
-  iso: number | null;
-  orientation: number | null;
+  clock: { status: 'synced' | 'unavailable' | 'failed'; drift: number; message: string | null };
 }
 
 export interface CommandError {
-  kind: 'busy' | 'noCamera' | 'stale' | 'cancelled' | 'other';
+  kind: 'busy' | 'noCamera' | 'cancelled' | 'other';
   message: string;
 }
 
@@ -41,14 +37,14 @@ export function asError(e: unknown): CommandError {
     : { kind: 'other', message: String(e) };
 }
 
-export const readShutter = () => invoke<ShutterResult>('read_shutter');
+export const readShutter = () =>
+  invoke<ShutterResult>('read_shutter', { utcOffset: -new Date().getTimezoneOffset() * 60 });
 export const getHistory = () => invoke<Reading[]>('get_history');
-export const listPhotos = () => invoke<Photo[]>('list_photos');
-export const thumbnail = (id: number) => invoke<ArrayBuffer>('thumbnail', { id });
-export const shootingInfo = (id: number) => invoke<ShootingInfo>('shooting_info', { id });
 export const attachedCamera = () => invoke<string | null>('attached_camera');
 export const identifyCamera = () => invoke<string>('identify_camera');
-export const preview = (id: number) => invoke<ArrayBuffer>('preview', { id });
+export const getMaintenance = () => invoke<Entry[]>('get_maintenance');
+export const addMaintenance = (model: string, date: string, kind: string, note: string) =>
+  invoke<Entry[]>('add_maintenance', { model, date, kind, note });
+export const removeMaintenance = (id: number) => invoke<Entry[]>('remove_maintenance', { id });
 export const saveCsv = (path: string, contents: string) =>
   invoke<void>('save_csv', { path, contents });
-export const cancel = () => invoke<void>('cancel');

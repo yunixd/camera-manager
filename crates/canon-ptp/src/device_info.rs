@@ -6,6 +6,8 @@ use crate::container::{u16_at, u32_at};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {
     pub model: String,
+    /// Empty if the camera does not say
+    pub firmware: String,
     pub operations: Vec<u16>,
 }
 
@@ -15,10 +17,6 @@ pub(crate) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    pub(crate) fn at(bytes: &'a [u8], at: usize) -> Self {
-        Reader { bytes, at }
-    }
-
     fn u8(&mut self) -> Option<u8> {
         let v = *self.bytes.get(self.at)?;
         self.at += 1;
@@ -58,7 +56,14 @@ impl<'a> Reader<'a> {
         }
         self.string()?; // Manufacturer
         let model = self.string()?;
-        Some(DeviceInfo { model, operations })
+        // Canon writes it as "3-1.0.9", of which the last part is the version
+        let version = self.string().unwrap_or_default();
+        let firmware = version.rsplit('-').next().unwrap_or_default().to_string();
+        Some(DeviceInfo {
+            model,
+            firmware,
+            operations,
+        })
     }
 }
 

@@ -15,17 +15,15 @@ export const noCamera: Watch = { id: null, status: 'none', model: '', error: nul
 
 /** What to do after seeing which camera is plugged in */
 export function observe(watch: Watch, id: string | null) {
-  const lost = watch.id !== null && watch.id !== id;
   let next = watch;
   if (id === null) next = noCamera;
   else if (id !== watch.id) next = { ...noCamera, id, status: 'connecting' };
-  return { watch: next, identify: next.status === 'connecting', lost };
+  return { watch: next, identify: next.status === 'connecting' };
 }
 
 /** The device list could not be read, so nothing is known to be attached */
-export function unreadable(watch: Watch, error: CommandError) {
-  const next: Watch = { ...noCamera, status: 'failed', error };
-  return { watch: next, lost: watch.id !== null };
+export function unreadable(error: CommandError): Watch {
+  return { ...noCamera, status: 'failed', error };
 }
 
 export function identified(watch: Watch, model: string): Watch {

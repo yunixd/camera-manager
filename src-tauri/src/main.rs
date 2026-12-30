@@ -11,15 +11,13 @@ fn main() {
         .manage(Arc::new(AppState::new()))
         .invoke_handler(tauri::generate_handler![
             commands::get_history,
+            commands::get_maintenance,
+            commands::add_maintenance,
+            commands::remove_maintenance,
             commands::read_shutter,
-            commands::list_photos,
-            commands::thumbnail,
-            commands::shooting_info,
             commands::attached_camera,
             commands::identify_camera,
-            commands::preview,
             commands::save_csv,
-            commands::cancel,
         ])
         .setup(|app| {
             // Ctrl-C and termination go through the normal exit below

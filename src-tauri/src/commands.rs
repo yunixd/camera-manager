@@ -6,17 +6,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use camera_core::{CameraService, PhotoError, Reading, load_history, record_reading};
-use canon_ptp::Error;
+use camera_core::{
+    Entry, NewEntry, Reading, add_entry, load_history, load_log, record_reading, remove_entry,
+};
 use canon_ptp::usb::{self, UsbTransport};
+use canon_ptp::{Clock, Error, read_model, read_shutter_count_and_sync};
 use serde::Serialize;
-use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, State};
 
-type Service = CameraService<UsbTransport, fn() -> Result<UsbTransport, Error>>;
-
 pub struct AppState {
-    service: Mutex<Service>,
+    /// Only one connection to the camera can exist
+    usb: Mutex<()>,
     /// Asks the running operation to stop
     cancel: AtomicBool,
     quitting: AtomicBool,
@@ -25,14 +25,14 @@ pub struct AppState {
 impl AppState {
     pub fn new() -> Self {
         AppState {
-            service: Mutex::new(CameraService::new(UsbTransport::open)),
+            usb: Mutex::new(()),
             cancel: AtomicBool::new(false),
             quitting: AtomicBool::new(false),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Service> {
-        self.service.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock(&self) -> MutexGuard<'_, ()> {
+        self.usb.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Stops the running operation and waits for it, so that the camera mode
@@ -40,7 +40,7 @@ impl AppState {
     pub fn shutdown(&self) {
         self.quitting.store(true, Ordering::SeqCst);
         self.cancel.store(true, Ordering::SeqCst);
-        self.lock().close();
+        drop(self.lock());
     }
 }
 
@@ -60,23 +60,12 @@ fn kind_of(error: &Error) -> &'static str {
     }
 }
 
-impl From<PhotoError> for CommandError {
-    fn from(e: PhotoError) -> Self {
-        let kind = match &e {
-            PhotoError::Camera(e) => kind_of(e),
-            PhotoError::NotListed => "stale",
-            _ => "other",
-        };
-        CommandError {
-            kind,
-            message: e.to_string(),
-        }
-    }
-}
-
 impl From<Error> for CommandError {
     fn from(e: Error) -> Self {
-        PhotoError::from(e).into()
+        CommandError {
+            kind: kind_of(&e),
+            message: e.to_string(),
+        }
     }
 }
 
@@ -90,17 +79,17 @@ fn other(message: impl ToString) -> CommandError {
 /// Runs a USB operation on a worker thread while holding the camera.
 async fn with_camera<R: Send + 'static>(
     state: &State<'_, Arc<AppState>>,
-    action: impl FnOnce(&mut Service, &AtomicBool) -> Result<R, CommandError> + Send + 'static,
+    action: impl FnOnce(&AtomicBool) -> Result<R, CommandError> + Send + 'static,
 ) -> Result<R, CommandError> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut service = state.lock();
+        let _camera = state.lock();
         state.cancel.store(false, Ordering::SeqCst);
         // Checked after the reset, so that quitting cannot be overlooked
         if state.quitting.load(Ordering::SeqCst) {
             return Err(Error::Cancelled.into());
         }
-        action(&mut service, &state.cancel)
+        action(&state.cancel)
     })
     .await
     .map_err(other)?
@@ -142,22 +131,57 @@ pub fn get_history(app: AppHandle) -> Result<Vec<ReadingDto>, CommandError> {
 #[serde(rename_all = "camelCase")]
 pub struct ShutterDto {
     model: String,
+    firmware: Option<String>,
     count: Option<u32>,
     history: Vec<ReadingDto>,
     warning: Option<String>,
     battery: Option<&'static str>,
     free: Option<u64>,
     total: Option<u64>,
+    clock: ClockDto,
 }
 
+#[derive(Serialize)]
+pub struct ClockDto {
+    status: &'static str,
+    /// Seconds the camera was ahead before (negative: behind)
+    drift: i64,
+    message: Option<String>,
+}
+
+fn clock_dto(clock: Option<Clock>) -> ClockDto {
+    let (status, drift, message) = match clock {
+        Some(Clock::Synced { drift }) => ("synced", drift, None),
+        Some(Clock::Failed(message)) => ("failed", 0, Some(message)),
+        Some(Clock::Unavailable) | None => ("unavailable", 0, None),
+    };
+    ClockDto {
+        status,
+        drift,
+        message,
+    }
+}
+
+/// Reads the camera and sets its clock to the computer's.
 #[tauri::command]
 pub async fn read_shutter(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
+    // The window knows the local time zone: seconds to add to UTC
+    utc_offset: i64,
 ) -> Result<ShutterDto, CommandError> {
+    if utc_offset.abs() > 18 * 60 * 60 {
+        return Err(other("Invalid time zone offset"));
+    }
     let path = history_path(&app)?;
-    with_camera(&state, move |service, cancel| {
-        let report = service.shutter_count(cancel)?;
+    with_camera(&state, move |cancel| {
+        let local_now = || {
+            let utc = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            utc.saturating_add_signed(utc_offset) as u32
+        };
+        let report = read_shutter_count_and_sync(UsbTransport::open()?, cancel, &local_now)?;
         let mut warnings = Vec::new();
         if let Some(e) = &report.restore_error {
             warnings.push(format!(
@@ -186,79 +210,14 @@ pub async fn read_shutter(
         });
         Ok(ShutterDto {
             model: report.model,
+            firmware: report.firmware,
             count: report.count,
             history: readings(history),
             warning: (!warnings.is_empty()).then(|| warnings.join(" ")),
             battery: report.battery,
             free: report.storage.map(|s| s.free),
             total: report.storage.map(|s| s.total),
-        })
-    })
-    .await
-}
-
-#[derive(Serialize)]
-pub struct PhotoDto {
-    id: u32,
-    name: String,
-    size: u64,
-}
-
-#[tauri::command]
-pub async fn list_photos(state: State<'_, Arc<AppState>>) -> Result<Vec<PhotoDto>, CommandError> {
-    with_camera(&state, |service, cancel| {
-        let photos = service.photos(cancel)?;
-        Ok(photos
-            .into_iter()
-            .map(|p| PhotoDto {
-                id: p.handle,
-                name: p.name,
-                size: p.size,
-            })
-            .collect())
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn preview(state: State<'_, Arc<AppState>>, id: u32) -> Result<Response, CommandError> {
-    with_camera(&state, move |service, _| {
-        Ok(Response::new(service.preview(id)?))
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn thumbnail(state: State<'_, Arc<AppState>>, id: u32) -> Result<Response, CommandError> {
-    with_camera(&state, move |service, _| {
-        Ok(Response::new(service.thumbnail(id)?))
-    })
-    .await
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ShootingInfoDto {
-    taken_at: Option<String>,
-    aperture: Option<String>,
-    shutter_speed: Option<String>,
-    iso: Option<u32>,
-    orientation: Option<u32>,
-}
-
-#[tauri::command]
-pub async fn shooting_info(
-    state: State<'_, Arc<AppState>>,
-    id: u32,
-) -> Result<ShootingInfoDto, CommandError> {
-    with_camera(&state, move |service, _| {
-        let info = service.shooting_info(id)?;
-        Ok(ShootingInfoDto {
-            taken_at: info.taken_at,
-            aperture: info.aperture,
-            shutter_speed: info.shutter_speed,
-            iso: info.iso,
-            orientation: info.orientation,
+            clock: clock_dto(report.clock),
         })
     })
     .await
@@ -273,7 +232,65 @@ pub fn attached_camera() -> Result<Option<String>, CommandError> {
 
 #[tauri::command]
 pub async fn identify_camera(state: State<'_, Arc<AppState>>) -> Result<String, CommandError> {
-    with_camera(&state, |service, _| Ok(service.identify()?)).await
+    with_camera(&state, |_| Ok(read_model(UsbTransport::open()?)?)).await
+}
+
+#[derive(Serialize)]
+pub struct EntryDto {
+    id: u64,
+    model: String,
+    date: String,
+    kind: String,
+    note: String,
+}
+
+fn entries(log: std::io::Result<Vec<Entry>>) -> Result<Vec<EntryDto>, CommandError> {
+    Ok(log
+        .map_err(other)?
+        .into_iter()
+        .map(|e| EntryDto {
+            id: e.id,
+            model: e.model,
+            date: e.date,
+            kind: e.kind,
+            note: e.note,
+        })
+        .collect())
+}
+
+fn maintenance_path(app: &AppHandle) -> Result<PathBuf, CommandError> {
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(other)?
+        .join("maintenance.json"))
+}
+
+#[tauri::command]
+pub fn get_maintenance(app: AppHandle) -> Result<Vec<EntryDto>, CommandError> {
+    entries(load_log(&maintenance_path(&app)?))
+}
+
+#[tauri::command]
+pub fn add_maintenance(
+    app: AppHandle,
+    model: String,
+    date: String,
+    kind: String,
+    note: String,
+) -> Result<Vec<EntryDto>, CommandError> {
+    let new = NewEntry {
+        model,
+        date,
+        kind,
+        note,
+    };
+    entries(add_entry(&maintenance_path(&app)?, new))
+}
+
+#[tauri::command]
+pub fn remove_maintenance(app: AppHandle, id: u64) -> Result<Vec<EntryDto>, CommandError> {
+    entries(remove_entry(&maintenance_path(&app)?, id))
 }
 
 /// Writes the history export to the file chosen in the save dialog.
@@ -290,9 +307,4 @@ pub fn save_csv(path: PathBuf, contents: String) -> Result<(), CommandError> {
     std::fs::write(&temp, contents)
         .and_then(|()| std::fs::rename(&temp, &path))
         .map_err(other)
-}
-
-#[tauri::command]
-pub fn cancel(state: State<'_, Arc<AppState>>) {
-    state.cancel.store(true, Ordering::SeqCst);
 }

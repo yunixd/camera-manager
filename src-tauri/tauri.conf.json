@@ -14,7 +14,7 @@
       { "label": "main", "title": "Camera Manager", "width": 1000, "height": 700, "minWidth": 720, "minHeight": 480 }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
     }
   },
   "bundle": {

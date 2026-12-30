@@ -1,15 +1,11 @@
 <script lang="ts">
   import { asError, attachedCamera, identifyCamera } from './lib/api';
-  import Photos from './lib/Photos.svelte';
   import { failed, identified, noCamera, observe, retry, unreadable } from './lib/presence';
   import Problem from './lib/Problem.svelte';
   import Shutter from './lib/Shutter.svelte';
 
   const POLL_MS = 2000;
 
-  const views = ['Shutter count', 'Photos'];
-  let view = $state(views[0]);
-  let released = $state(0);
   let camera = $state.raw(noCamera);
   let arrivals = $state(0);
 
@@ -18,15 +14,11 @@
     try {
       id = await attachedCamera();
     } catch (e) {
-      const next = unreadable(camera, asError(e));
-      camera = next.watch;
-      if (next.lost) released += 1;
+      camera = unreadable(asError(e));
       return;
     }
     const next = observe(camera, id);
     camera = next.watch;
-    // The photo list belongs to the camera that was there before
-    if (next.lost) released += 1;
     if (!next.identify) return;
     try {
       camera = identified(camera, await identifyCamera());
@@ -53,11 +45,7 @@
 </script>
 
 <nav>
-  {#each views as name (name)}
-    <button aria-current={view === name ? 'page' : undefined} onclick={() => (view = name)}>
-      {name}
-    </button>
-  {/each}
+  <strong>Camera Manager</strong>
   <span class="camera" role="status">
     <span class={['dot', { on: camera.status === 'ready' }]}></span>
     {#if camera.status === 'ready'}
@@ -77,13 +65,9 @@
 {#if camera.status === 'failed' && camera.error}
   <Problem error={camera.error} />
 {/if}
-<!-- Both stay mounted so the photo list survives switching views -->
-<div class="view" hidden={view !== views[0]}>
-  <Shutter {arrivals} connected={camera.status === 'ready'} onread={() => (released += 1)} />
-</div>
-<div class="view" hidden={view !== views[1]}>
-  <Photos {released} />
-</div>
+<main>
+  <Shutter {arrivals} connected={camera.status === 'ready'} />
+</main>
 
 <style>
   nav {
@@ -93,14 +77,6 @@
     padding: 8px 16px;
     border-bottom: 1px solid var(--line);
     background: var(--surface);
-  }
-  nav button {
-    border-color: transparent;
-    background: none;
-  }
-  nav button[aria-current] {
-    background: var(--line);
-    font-weight: 600;
   }
   .camera {
     display: flex;
@@ -118,16 +94,13 @@
     border-color: var(--data);
     background: var(--data);
   }
-  .view {
+  main {
     flex: 1;
     display: flex;
     flex-direction: column;
     min-height: 0;
   }
-  .view[hidden] {
-    display: none;
-  }
-  .view > :global(section) {
+  main > :global(section) {
     flex: 1;
     min-height: 0;
   }

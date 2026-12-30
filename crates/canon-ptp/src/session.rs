@@ -54,9 +54,18 @@ impl<T: Transport> Session<T> {
 
     /// Sends a command and returns its data (empty if there is none).
     pub(crate) fn transaction(&mut self, code: u16, params: &[u32]) -> Result<Vec<u8>, Error> {
+        self.run(code, params, None)
+    }
+
+    /// Sends a command followed by data for the camera.
+    pub(crate) fn write(&mut self, code: u16, data: &[u8]) -> Result<(), Error> {
+        self.run(code, &[], Some(data)).map(drop)
+    }
+
+    fn run(&mut self, code: u16, params: &[u32], out: Option<&[u8]>) -> Result<Vec<u8>, Error> {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
-        let result = self.exchange(code, id, params);
+        let result = self.exchange(code, id, params, out);
         if matches!(result, Err(Error::Transport(_) | Error::Protocol(_))) {
             self.buffer.clear();
             self.transport.drain();
@@ -64,8 +73,17 @@ impl<T: Transport> Session<T> {
         result
     }
 
-    fn exchange(&mut self, code: u16, id: u32, params: &[u32]) -> Result<Vec<u8>, Error> {
+    fn exchange(
+        &mut self,
+        code: u16,
+        id: u32,
+        params: &[u32],
+        out: Option<&[u8]>,
+    ) -> Result<Vec<u8>, Error> {
         self.transport.send(&container::command(code, id, params))?;
+        if let Some(out) = out {
+            self.transport.send(&container::data(code, id, out))?;
+        }
         let mut data = Vec::new();
         let mut stale = 0;
         loop {

@@ -3,7 +3,9 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use canon_ptp::{Error, Transport, op, read_shutter_count};
+use canon_ptp::{
+    Clock, Error, Transport, op, read_model, read_shutter_count, read_shutter_count_and_sync,
+};
 
 const OK: u16 = 0x2001;
 const GENERAL_ERROR: u16 = 0x2002;
@@ -32,6 +34,10 @@ struct FakeCamera {
     chunked: Option<usize>,
     drains: u32,
     sent: Vec<(u16, Vec<u32>)>,
+    /// Data sent to the camera
+    written: Vec<Vec<u8>>,
+    /// Response code for a data phase (OK if unset)
+    refuse_write: Option<u16>,
     replies: VecDeque<Result<Vec<u8>, ()>>,
 }
 
@@ -88,6 +94,10 @@ fn prop_event(prop: u32, value: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&prop.to_le_bytes());
     out.extend_from_slice(value);
     out
+}
+
+fn code_of(container: &[u8]) -> u16 {
+    u16::from_le_bytes(container[6..8].try_into().unwrap())
 }
 
 /// StorageInfo with 8000 bytes, 3000 of them free
@@ -158,6 +168,16 @@ impl Transport for &mut FakeCamera {
     fn send(&mut self, bytes: &[u8]) -> Result<(), Error> {
         let code = u16::from_le_bytes(bytes[6..8].try_into().unwrap());
         let tid = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+        if bytes[4] == 2 && self.broken_on == Some(code_of(bytes)) {
+            self.replies.push_back(Err(()));
+            return Ok(());
+        }
+        if bytes[4] == 2 {
+            self.written.push(bytes[12..].to_vec());
+            let response = self.refuse_write.unwrap_or(OK);
+            self.replies.push_back(Ok(container(3, response, tid, &[])));
+            return Ok(());
+        }
         let params: Vec<u32> = bytes[12..]
             .as_chunks::<4>()
             .0
@@ -176,6 +196,10 @@ impl Transport for &mut FakeCamera {
         }
         if self.broken_on == Some(code) {
             self.replies.push_back(Err(()));
+            return Ok(());
+        }
+        // The reply comes after the data
+        if code == op::EOS_SET_DEVICE_PROP_VALUE_EX {
             return Ok(());
         }
         let first = params.first().copied().unwrap_or(0);
@@ -501,4 +525,102 @@ fn leaves_battery_and_space_unknown_when_not_reported() {
     let report = read_shutter_count(&mut cam, &AtomicBool::new(false)).unwrap();
     assert_eq!(report.battery, None);
     assert!(report.storage.is_none());
+}
+
+const NOW: u32 = 1_800_000_000;
+
+fn with_clock(camera_time: u32) -> FakeCamera {
+    let mut cam = FakeCamera::eos();
+    cam.operations.push(op::EOS_SET_DEVICE_PROP_VALUE_EX);
+    cam.events.push_back(event_block(&[
+        prop_event(0xD1AC, &7u32.to_le_bytes()),
+        prop_event(0xD113, &camera_time.to_le_bytes()),
+    ]));
+    cam
+}
+
+fn sync(cam: &mut FakeCamera) -> canon_ptp::ShutterReport {
+    read_shutter_count_and_sync(cam, &AtomicBool::new(false), &|| NOW).unwrap()
+}
+
+#[test]
+fn sets_a_clock_that_is_off() {
+    let mut cam = with_clock(NOW - 100);
+    let report = sync(&mut cam);
+    assert_eq!(report.clock, Some(Clock::Synced { drift: -100 }));
+    let expected: Vec<u8> = [12, 0xD113, NOW]
+        .iter()
+        .flat_map(|v: &u32| v.to_le_bytes())
+        .collect();
+    assert_eq!(cam.written, [expected]);
+    assert_eq!(report.count, Some(7));
+    assert_eq!(&cam.mode_calls()[2..], &RESTORE);
+}
+
+#[test]
+fn leaves_a_clock_that_is_right() {
+    let mut cam = with_clock(NOW + 1);
+    assert_eq!(sync(&mut cam).clock, Some(Clock::Synced { drift: 1 }));
+    assert!(cam.written.is_empty());
+}
+
+#[test]
+fn does_not_set_a_clock_the_camera_does_not_report() {
+    let mut cam = FakeCamera::with_count(7);
+    cam.operations.push(op::EOS_SET_DEVICE_PROP_VALUE_EX);
+    assert_eq!(sync(&mut cam).clock, Some(Clock::Unavailable));
+    assert!(cam.written.is_empty());
+}
+
+#[test]
+fn still_reports_the_count_when_the_clock_is_refused() {
+    let mut cam = with_clock(NOW - 100);
+    cam.refuse_write = Some(GENERAL_ERROR);
+    let report = sync(&mut cam);
+    assert!(matches!(report.clock, Some(Clock::Failed(_))));
+    assert_eq!(report.count, Some(7));
+    assert_eq!(&cam.mode_calls()[2..], &RESTORE);
+}
+
+#[test]
+fn reading_alone_never_writes() {
+    let mut cam = with_clock(NOW - 100);
+    let report = read_shutter_count(&mut cam, &AtomicBool::new(false)).unwrap();
+    assert_eq!(report.clock, None);
+    assert!(cam.written.is_empty());
+}
+
+#[test]
+fn reads_the_model_without_opening_a_session() {
+    let mut cam = FakeCamera::eos();
+    assert_eq!(read_model(&mut cam).unwrap(), "Canon EOS Kiss X4");
+    assert_eq!(cam.sent_ops(), [op::GET_DEVICE_INFO]);
+}
+
+#[test]
+fn keeps_the_count_when_the_connection_breaks_while_setting_the_clock() {
+    let mut cam = with_clock(NOW - 100);
+    cam.broken_on = Some(op::EOS_SET_DEVICE_PROP_VALUE_EX);
+    let report = sync(&mut cam);
+    assert_eq!(report.count, Some(7));
+    assert!(matches!(report.clock, Some(Clock::Failed(_))));
+}
+
+#[test]
+fn does_not_set_the_clock_once_cancelled() {
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+    let mut cam = with_clock(NOW - 100);
+    let result = read_shutter_count_and_sync(&mut cam, &CANCEL, &|| {
+        CANCEL.store(true, Ordering::SeqCst);
+        NOW
+    });
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(cam.written.is_empty());
+}
+
+#[test]
+fn reports_the_firmware_version() {
+    let mut cam = FakeCamera::with_count(7);
+    let report = read_shutter_count(&mut cam, &AtomicBool::new(false)).unwrap();
+    assert_eq!(report.firmware.as_deref(), Some("1.0.0"));
 }

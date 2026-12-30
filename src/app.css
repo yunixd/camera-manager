@@ -8,6 +8,7 @@
   --data: light-dark(#2a78d6, #3987e5);
   --primary: #1f63b5;
   --danger: light-dark(#c0392b, #e66a5c);
+  --ok: light-dark(#2e7d46, #5cc97f);
   font: 13px/1.45 -apple-system, system-ui, sans-serif;
 }
 * {
@@ -44,4 +45,22 @@ button:disabled {
 button:focus-visible {
   outline: 2px solid var(--data);
   outline-offset: 2px;
+}
+input,
+select {
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+input {
+  -webkit-user-select: text;
+  user-select: text;
+}
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--data);
+  outline-offset: 1px;
 }
