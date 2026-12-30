@@ -4,8 +4,6 @@
 
 - Use English only for everything in this project: code, identifiers, code comments,
   UI text, error messages, log output, CLI help, tests, documentation, and commit messages.
-- Conversation with the user stays in Japanese. This applies to chat only, never to project files.
-- These rules override any earlier instruction that asks for Japanese text in the app.
 
 ## System changes
 
