@@ -1,4 +1,5 @@
 import type { Entry, Reading } from './api';
+import type { Settings } from './settings';
 import { formatDateTime } from './format';
 
 /** Broad on purpose: anything more specific is written under Other */
@@ -33,4 +34,21 @@ export function lastCleaning(log: Entry[], current: number | null, today: string
   if (!last) return null;
   const shots = current !== null && last.count !== null ? current - last.count : null;
   return { days: daysBetween(last.date, today), shots: shots !== null && shots >= 0 ? shots : null };
+}
+
+/** The reminder to show, given what `lastCleaning` found */
+export function cleaningDue(
+  cleaning: ReturnType<typeof lastCleaning>,
+  settings: Pick<Settings, 'remindMonths' | 'remindShots'>,
+) {
+  if (!cleaning) return null;
+  const { remindMonths, remindShots } = settings;
+  if (remindShots !== null && cleaning.shots !== null && cleaning.shots >= remindShots) {
+    return `Time to clean: ${cleaning.shots.toLocaleString('en-US')} shots since the last cleaning.`;
+  }
+  // An average month
+  if (remindMonths !== null && cleaning.days >= Math.round(remindMonths * 30.44)) {
+    return `Time to clean: the last cleaning was ${cleaning.days} days ago.`;
+  }
+  return null;
 }

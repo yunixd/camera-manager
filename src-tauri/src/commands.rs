@@ -11,7 +11,7 @@ use camera_core::{
     update_entry,
 };
 use canon_ptp::usb::{self, UsbTransport};
-use canon_ptp::{Clock, Error, read_model, read_shutter_count_and_sync};
+use canon_ptp::{Clock, Error, read_model, read_shutter_count, read_shutter_count_and_sync};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
@@ -137,6 +137,7 @@ pub struct ShutterDto {
     history: Vec<ReadingDto>,
     warning: Option<String>,
     battery: Option<&'static str>,
+    lens: Option<String>,
     free: Option<u64>,
     total: Option<u64>,
     clock: ClockDto,
@@ -163,13 +164,14 @@ fn clock_dto(clock: Option<Clock>) -> ClockDto {
     }
 }
 
-/// Reads the camera and sets its clock to the computer's.
+/// Reads the camera, and sets its clock to the computer's if asked to.
 #[tauri::command]
 pub async fn read_shutter(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
     // The window knows the local time zone: seconds to add to UTC
     utc_offset: i64,
+    sync_clock: bool,
 ) -> Result<ShutterDto, CommandError> {
     if utc_offset.abs() > 18 * 60 * 60 {
         return Err(other("Invalid time zone offset"));
@@ -182,7 +184,12 @@ pub async fn read_shutter(
                 .map_or(0, |d| d.as_secs());
             utc.saturating_add_signed(utc_offset) as u32
         };
-        let report = read_shutter_count_and_sync(UsbTransport::open()?, cancel, &local_now)?;
+        let transport = UsbTransport::open()?;
+        let report = if sync_clock {
+            read_shutter_count_and_sync(transport, cancel, &local_now)?
+        } else {
+            read_shutter_count(transport, cancel)?
+        };
         let mut warnings = Vec::new();
         if let Some(e) = &report.restore_error {
             warnings.push(format!(
@@ -216,6 +223,7 @@ pub async fn read_shutter(
             history: readings(history),
             warning: (!warnings.is_empty()).then(|| warnings.join(" ")),
             battery: report.battery,
+            lens: report.lens,
             free: report.storage.map(|s| s.free),
             total: report.storage.map(|s| s.total),
             clock: clock_dto(report.clock),

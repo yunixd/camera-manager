@@ -46,6 +46,9 @@ fn print_report(report: &ShutterReport, verbose: bool) -> ExitCode {
     if let Some(battery) = report.battery {
         println!("Battery: {battery}");
     }
+    if let Some(lens) = &report.lens {
+        println!("Lens: {lens}");
+    }
     if let Some(storage) = report.storage {
         println!(
             "Card space: {} of {} bytes free",

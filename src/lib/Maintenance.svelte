@@ -3,7 +3,6 @@
   import {
     addMaintenance,
     asError,
-    getMaintenance,
     removeMaintenance,
     updateMaintenance,
     type CommandError,
@@ -20,11 +19,19 @@
     drafts,
     edits,
     history,
-  }: { model: string; drafts: Drafts; edits: Edits; history: Reading[] } = $props();
+    day,
+    log = $bindable(),
+  }: {
+    model: string;
+    drafts: Drafts;
+    edits: Edits;
+    history: Reading[];
+    day: string;
+    log: Entry[];
+  } = $props();
 
   const today = () => formatDateTime(Date.now() / 1000).slice(0, 10);
 
-  let log = $state<Entry[]>([]);
   // One instance per model (the parent keys it), so the model is read once
   const owner = untrack(() => model);
   const form = $state(
@@ -46,12 +53,6 @@
     log.filter((e) => e.model === model).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id),
   );
   const current = $derived(history.filter((r) => r.model === model).at(-1)?.count ?? null);
-  // The app can stay open past midnight
-  let day = $state(today());
-  $effect(() => {
-    const timer = setInterval(() => (day = today()), 60_000);
-    return () => clearInterval(timer);
-  });
   const cleaning = $derived(lastCleaning(entries, current, day));
 
   async function change(action: () => Promise<Entry[]>) {
@@ -64,8 +65,6 @@
       return false;
     }
   }
-
-  change(getMaintenance);
 
   /** Other needs words; a note from before is kept visible so it is not lost */
   const hasNote = (values: Draft, entry?: Entry) => values.kind === 'Other' || !!entry?.note;

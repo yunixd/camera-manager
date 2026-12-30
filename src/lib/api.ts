@@ -23,6 +23,7 @@ export interface ShutterResult {
   history: Reading[];
   warning: string | null;
   battery: string | null;
+  lens: string | null;
   free: number | null;
   total: number | null;
   clock: { status: 'synced' | 'unavailable' | 'failed'; drift: number; message: string | null };
@@ -39,8 +40,11 @@ export function asError(e: unknown): CommandError {
     : { kind: 'other', message: String(e) };
 }
 
-export const readShutter = () =>
-  invoke<ShutterResult>('read_shutter', { utcOffset: -new Date().getTimezoneOffset() * 60 });
+export const readShutter = (syncClock: boolean) =>
+  invoke<ShutterResult>('read_shutter', {
+    utcOffset: -new Date().getTimezoneOffset() * 60,
+    syncClock,
+  });
 export const getHistory = () => invoke<Reading[]>('get_history');
 export const attachedCamera = () => invoke<string | null>('attached_camera');
 export const identifyCamera = () => invoke<string>('identify_camera');

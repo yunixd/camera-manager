@@ -1,12 +1,15 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { listen } from '@tauri-apps/api/event';
   import { save } from '@tauri-apps/plugin-dialog';
   import {
     asError,
     getHistory,
+    getMaintenance,
     readShutter,
     saveCsv,
     type CommandError,
+    type Entry,
     type Reading,
     type ShutterResult,
   } from './api';
@@ -16,8 +19,10 @@
   import { formatDateTime, formatDrift, formatGigabytes } from './format';
   import Life from './Life.svelte';
   import { alerts } from './life';
+  import { cleaningDue, lastCleaning } from './maintenance';
   import Maintenance from './Maintenance.svelte';
   import Problem from './Problem.svelte';
+  import { loadSettings, parseSettings } from './settings';
 
   let {
     arrivals,
@@ -33,10 +38,26 @@
   let warning = $state<string | null>(null);
   let busy = $state(false);
   let status = $state<ShutterResult | null>(null);
+  /** When `status` was read, in seconds */
+  let readAt = $state(0);
   let exported = $state('');
   let tab = $state<'history' | 'maintenance'>('history');
   const drafts: Drafts = new Map();
   const edits: Edits = new Map();
+  let settings = $state(loadSettings());
+  let log = $state<Entry[]>([]);
+  // Changed in the settings window
+  $effect(() => {
+    const unlisten = listen('settings-changed', (e) => {
+      settings = parseSettings(JSON.stringify(e.payload));
+    });
+    return () => void unlisten.then((stop) => stop());
+  });
+  // The reminder needs the log even if the Maintenance tab is never opened
+  getMaintenance().then(
+    (l) => (log = l),
+    (e) => (error = asError(e)),
+  );
 
   getHistory().then(
     (h) => (history = h),
@@ -64,7 +85,27 @@
   const lowCard = $derived(
     live?.free != null && live.total != null && live.free / live.total < 0.1,
   );
-  const warnings = $derived(live ? alerts(live.battery, live.free, live.total) : []);
+  // The app can stay open past midnight
+  const today = () => formatDateTime(Date.now() / 1000).slice(0, 10);
+  let day = $state(today());
+  $effect(() => {
+    const timer = setInterval(() => (day = today()), 60_000);
+    return () => clearInterval(timer);
+  });
+  const reminder = $derived(
+    cleaningDue(
+      lastCleaning(
+        log.filter((e) => e.model === model),
+        count,
+        day,
+      ),
+      settings,
+    ),
+  );
+  const warnings = $derived([
+    ...(live ? alerts(live.battery, live.free, live.total) : []),
+    ...(reminder ? [reminder] : []),
+  ]);
 
   /** The last connection that was read */
   let handled = 0;
@@ -101,9 +142,10 @@
     status = null;
     picked = null;
     try {
-      const result = await readShutter();
+      const result = await readShutter(settings.clockSync);
       history = result.history;
       status = result;
+      readAt = Date.now() / 1000;
       warning = result.warning;
       if (result.count === null) {
         error = { kind: 'other', message: 'The camera did not report a shutter count.' };
@@ -198,7 +240,7 @@
               Not synced
               <span class="note">{live.clock.message}</span>
             {:else}
-              {live ? 'Not available' : '–'}
+              {!settings.clockSync ? 'Sync off' : live ? 'Not available' : '–'}
             {/if}
           </dd>
         </div>
@@ -206,12 +248,21 @@
           <dt>Firmware</dt>
           <dd>{live?.firmware ?? '–'}</dd>
         </div>
+        <div class="wide">
+          <dt>Lens</dt>
+          <dd>{live?.lens ?? '–'}</dd>
+        </div>
       </dl>
       <button class="primary" onclick={read} disabled={busy}>
         {busy ? 'Reading…' : 'Read from camera'}
       </button>
       <p class="muted small">
-        {latest ? `Last read ${formatDateTime(latest.time)}` : 'Not read yet'}
+        {#if live}
+          Last read {formatDateTime(readAt)}
+        {:else}
+          <!-- History skips unchanged counts, so this is when the count was recorded -->
+          {latest ? `Last recorded ${formatDateTime(latest.time)}` : 'Not read yet'}
+        {/if}
       </p>
     </div>
   </div>
@@ -257,7 +308,7 @@
   <div class="card" hidden={tab !== 'maintenance'}>
     {#if model}
       {#key model}
-        <Maintenance {model} {drafts} {edits} {history} />
+        <Maintenance {model} {drafts} {edits} {history} {day} bind:log />
       {/key}
     {:else}
       <p class="muted">Read a camera first. Notes are kept for each model.</p>
@@ -329,6 +380,9 @@
     grid-template-columns: 1fr 1fr;
     gap: 14px 12px;
     margin: 0;
+  }
+  .wide {
+    grid-column: 1 / -1;
   }
   dt {
     color: var(--muted);

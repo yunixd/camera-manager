@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countOn, lastCleaning } from './maintenance';
+import { cleaningDue, countOn, lastCleaning } from './maintenance';
 
 const at = (day: number) => new Date(2026, 11, day, 12).getTime() / 1000;
 const history = [
@@ -36,5 +36,25 @@ describe('time since the last cleaning', () => {
   it('says nothing without a past cleaning', () => {
     expect(lastCleaning([{ ...entry, kind: 'Repair' }], 150, '2026-12-30')).toBeNull();
     expect(lastCleaning([{ ...entry, date: '2027-01-01' }], 150, '2026-12-30')).toBeNull();
+  });
+});
+
+describe('cleaning reminder', () => {
+  const settings = { remindMonths: 6, remindShots: 5000 };
+
+  it('is due after the months or the shots, whichever comes first', () => {
+    expect(cleaningDue({ days: 183, shots: 10 }, settings)).toBe(
+      'Time to clean: the last cleaning was 183 days ago.',
+    );
+    expect(cleaningDue({ days: 1, shots: 5000 }, settings)).toBe(
+      'Time to clean: 5,000 shots since the last cleaning.',
+    );
+  });
+
+  it('stays quiet before that, when off, or with nothing recorded', () => {
+    expect(cleaningDue({ days: 182, shots: 4999 }, settings)).toBeNull();
+    expect(cleaningDue({ days: 999, shots: 9999 }, { remindMonths: null, remindShots: null })).toBeNull();
+    expect(cleaningDue({ days: 1, shots: null }, settings)).toBeNull();
+    expect(cleaningDue(null, settings)).toBeNull();
   });
 });

@@ -624,3 +624,27 @@ fn reports_the_firmware_version() {
     let report = read_shutter_count(&mut cam, &AtomicBool::new(false)).unwrap();
     assert_eq!(report.firmware.as_deref(), Some("1.0.0"));
 }
+
+#[test]
+fn reports_the_attached_lens() {
+    let mut cam = FakeCamera::eos();
+    cam.events.push_back(event_block(&[
+        prop_event(0xD1AC, &10u32.to_le_bytes()),
+        prop_event(0xD1D8, b"EF-S18-55mm f/3.5-5.6 IS\0\0\0\0"),
+    ]));
+    let cancel = AtomicBool::new(false);
+    let report = read_shutter_count(&mut cam, &cancel).unwrap();
+    assert_eq!(report.lens.as_deref(), Some("EF-S18-55mm f/3.5-5.6 IS"));
+}
+
+#[test]
+fn leaves_the_lens_unknown_when_empty_or_unreadable() {
+    for value in [b"\0\0\0\0".as_slice(), b"\x01\x02\xff\0"] {
+        let mut cam = FakeCamera::eos();
+        cam.events
+            .push_back(event_block(&[prop_event(0xD1D8, value)]));
+        let cancel = AtomicBool::new(false);
+        let report = read_shutter_count(&mut cam, &cancel).unwrap();
+        assert_eq!(report.lens, None);
+    }
+}

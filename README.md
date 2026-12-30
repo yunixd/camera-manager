@@ -15,13 +15,15 @@ The screenshot shows sample data.
 - Battery level and free space on the card
 - Firmware version
 - Camera clock sync with the Mac
-- Maintenance log
+- Attached lens name
+- Maintenance log, with a cleaning reminder
+- Settings from the menu bar (Command-comma)
 - Warnings for a low battery and a nearly full card; the life scale changes
   color from 80% of the rated cycles
 - CSV export
 
-The only setting the app changes is the camera clock, when it differs from the
-Mac by more than one second. While reading, it switches the camera into remote
+The only setting the app changes on the camera is the clock, when it differs
+from the Mac by more than one second; this can be turned off in Settings. While reading, it switches the camera into remote
 mode and switches it back afterwards. It never deletes or changes photos or
 shooting settings. All data stays on your Mac.
 

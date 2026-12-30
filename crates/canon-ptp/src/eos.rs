@@ -15,6 +15,8 @@ const PROP_SHUTTER_COUNTER: u32 = 0xD1AC;
 const PROP_BATTERY_POWER: u32 = 0xD111;
 /// The camera's wall clock, as seconds since 1970 in its own local time
 const PROP_CAMERA_TIME: u32 = 0xD113;
+/// Name of the attached lens, NUL-terminated ASCII
+const PROP_LENS_NAME: u32 = 0xD1D8;
 /// A clock this close is left alone
 const CLOCK_TOLERANCE: i64 = 1;
 /// Maximum number of GetEvent calls per drain
@@ -50,6 +52,8 @@ pub struct ShutterReport {
     pub seen_props: BTreeSet<u32>,
     /// None if not reported
     pub battery: Option<&'static str>,
+    /// None if not reported, or no lens with a name is attached
+    pub lens: Option<String>,
     pub storage: Option<Storage>,
     /// None if setting the clock was not asked for
     pub clock: Option<Clock>,
@@ -62,6 +66,7 @@ struct Found {
     raw: Option<Vec<u8>>,
     seen: BTreeSet<u32>,
     battery: Option<&'static str>,
+    lens: Option<String>,
     storage: Option<Storage>,
     camera_time: Option<u32>,
     clock: Option<Clock>,
@@ -77,6 +82,13 @@ fn battery_level(value: &[u8]) -> Option<&'static str> {
         5 => Some("25%"),
         _ => None,
     }
+}
+
+fn lens_name(value: &[u8]) -> Option<String> {
+    let name = value.split(|&b| b == 0).next()?;
+    let readable = name.iter().all(|b| b.is_ascii_graphic() || *b == b' ');
+    let name = std::str::from_utf8(name).ok()?.trim();
+    (readable && !name.is_empty()).then(|| name.to_owned())
 }
 
 /// Parses GetEvent data. A record is [length u32][type u32][body].
@@ -106,6 +118,10 @@ fn collect(mut bytes: &[u8], found: &mut Found) -> Result<usize, Error> {
             }
             if prop == PROP_BATTERY_POWER {
                 found.battery = battery_level(&bytes[12..size]);
+            }
+            // A later event wins: the lens can be changed or removed
+            if prop == PROP_LENS_NAME {
+                found.lens = lens_name(&bytes[12..size]);
             }
         }
         bytes = &bytes[size..];
@@ -344,6 +360,7 @@ fn read<T: Transport>(
             raw: found.raw,
             seen_props: found.seen,
             battery: found.battery,
+            lens: found.lens,
             storage: found.storage,
             clock: found.clock,
             restore_error: restored.err(),

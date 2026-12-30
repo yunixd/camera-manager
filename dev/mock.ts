@@ -1,6 +1,9 @@
 // The window with made-up data, for working on the UI in a browser without a
 // camera: run `mise exec -- npm run dev` and open /dev/mock.html
-import { mockIPC } from '@tauri-apps/api/mocks';
+import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
+
+// Open /dev/mock.html#settings to see the settings window
+mockWindows(location.hash === '#settings' ? 'settings' : 'main');
 
 const day = 24 * 60 * 60;
 const now = Math.floor(Date.now() / 1000);
@@ -12,6 +15,8 @@ const history = [6102, 6210, 6213, 6390, 6480, 6568, 6571].map((count, i) => ({
 
 mockIPC(async (command) => {
   switch (command) {
+    case 'plugin:app|version':
+      return '0.1.0';
     case 'attached_camera':
       return 'mock';
     case 'identify_camera':
@@ -40,6 +45,7 @@ mockIPC(async (command) => {
         history,
         warning: null,
         battery: '25%',
+        lens: 'EF-S18-55mm f/3.5-5.6 IS',
         free: 2_300_000_000,
         total: 31_900_000_000,
         clock: { status: 'synced', drift: -125, message: null },
@@ -47,6 +53,6 @@ mockIPC(async (command) => {
     default:
       throw { kind: 'busy', message: 'The camera is in use by another process (mock)' };
   }
-});
+}, { shouldMockEvents: true });
 
 await import('../src/main');
