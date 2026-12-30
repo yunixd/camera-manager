@@ -1,13 +1,31 @@
-//! The GetDeviceInfo dataset. The serial number is not read.
+//! The GetDeviceInfo dataset.
 
 use crate::Error;
 use crate::container::{u16_at, u32_at};
+
+/// Identifies one body. Kept out of debug output, so it cannot end up in a log.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Serial(String);
+
+impl Serial {
+    /// Empty if the camera does not say
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Serial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Serial(..)")
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {
     pub model: String,
     /// Empty if the camera does not say
     pub firmware: String,
+    pub serial: Serial,
     pub operations: Vec<u16>,
 }
 
@@ -59,9 +77,11 @@ impl<'a> Reader<'a> {
         // Canon writes it as "3-1.0.9", of which the last part is the version
         let version = self.string().unwrap_or_default();
         let firmware = version.rsplit('-').next().unwrap_or_default().to_string();
+        let serial = Serial(self.string().unwrap_or_default().trim().to_string());
         Some(DeviceInfo {
             model,
             firmware,
+            serial,
             operations,
         })
     }

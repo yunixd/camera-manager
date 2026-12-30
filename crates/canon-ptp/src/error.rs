@@ -14,6 +14,10 @@ pub enum Error {
     Response { op: u16, code: u16 },
     #[error("Unsupported camera: {0}")]
     Unsupported(String),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("The camera did not keep the new {0}")]
+    NotKept(&'static str),
     #[error("Cancelled")]
     Cancelled,
     #[error(

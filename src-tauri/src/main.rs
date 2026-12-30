@@ -39,6 +39,8 @@ fn main() {
             commands::read_shutter,
             commands::attached_camera,
             commands::identify_camera,
+            commands::read_owner,
+            commands::write_owner,
             commands::save_csv,
         ])
         .on_window_event(|window, event| {

@@ -120,8 +120,6 @@
       required={values.kind === 'Other'}
       bind:value={values.note}
     />
-  {:else}
-    <span class="note"></span>
   {/if}
 {/snippet}
 
@@ -183,14 +181,15 @@
     align-items: center;
     gap: 8px;
   }
-  form {
+  form,
+  li {
     flex-wrap: wrap;
   }
   li form {
     flex: 1;
   }
   .note {
-    flex: 1;
+    flex: 1 1 100%;
     min-width: 160px;
   }
   ul {
@@ -198,9 +197,16 @@
     margin: 12px 0 0;
     padding: 0;
   }
+  li button {
+    padding: 2px 8px;
+  }
   li {
+    column-gap: 6px;
     padding: 6px 0;
     border-bottom: 1px solid var(--line);
+  }
+  li > .muted {
+    font-size: 12px;
   }
   .text {
     flex: 1;

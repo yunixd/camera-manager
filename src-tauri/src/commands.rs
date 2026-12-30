@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use camera_core::{
-    Entry, NewEntry, Reading, add_entry, load_history, load_log, record_reading, remove_entry,
-    update_entry,
+    Entry, NewEntry, Reading, add_entry, camera_name, load_history, load_log, record_reading,
+    remove_entry, update_entry,
 };
 use canon_ptp::usb::{self, UsbTransport};
-use canon_ptp::{Clock, Error, read_model, read_shutter_count, read_shutter_count_and_sync};
-use serde::Serialize;
+use canon_ptp::{Clock, Error, Owner, read_model, read_shutter_count, read_shutter_count_and_sync};
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 pub struct AppState {
@@ -132,6 +132,8 @@ pub fn get_history(app: AppHandle) -> Result<Vec<ReadingDto>, CommandError> {
 #[serde(rename_all = "camelCase")]
 pub struct ShutterDto {
     model: String,
+    /// Partly hidden: the whole number never reaches the window
+    serial: Option<String>,
     firmware: Option<String>,
     count: Option<u32>,
     history: Vec<ReadingDto>,
@@ -164,6 +166,13 @@ fn clock_dto(clock: Option<Clock>) -> ClockDto {
     }
 }
 
+/// Only the last four characters are shown
+fn masked(serial: &str) -> Option<String> {
+    let count = serial.chars().count();
+    let shown: String = serial.chars().skip(count.saturating_sub(4)).collect();
+    (count > 4).then(|| format!("••••{shown}"))
+}
+
 /// Reads the camera, and sets its clock to the computer's if asked to.
 #[tauri::command]
 pub async fn read_shutter(
@@ -177,6 +186,7 @@ pub async fn read_shutter(
         return Err(other("Invalid time zone offset"));
     }
     let path = history_path(&app)?;
+    let cameras = path.with_file_name("cameras.json");
     with_camera(&state, move |cancel| {
         let local_now = || {
             let utc = SystemTime::now()
@@ -196,7 +206,14 @@ pub async fn read_shutter(
                 "Could not restore the camera mode ({e}). Turn the camera off and on again."
             ));
         }
-        let history = match report.count {
+        let serial = report.serial.as_str();
+        let name = camera_name(&cameras, &report.model, serial).map_err(|e| {
+            warnings.push(format!(
+                "The camera could not be told apart, so the reading was not saved: {e}"
+            ));
+        });
+        // Saving it under a guessed name could mix two bodies up
+        let history = match report.count.filter(|_| name.is_ok()) {
             Some(count) => {
                 let time = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -205,7 +222,7 @@ pub async fn read_shutter(
                 let reading = Reading {
                     time,
                     count,
-                    model: report.model.clone(),
+                    model: name.clone().unwrap_or_default(),
                 };
                 record_reading(&path, reading)
             }
@@ -217,7 +234,8 @@ pub async fn read_shutter(
             Vec::new()
         });
         Ok(ShutterDto {
-            model: report.model,
+            model: name.unwrap_or_else(|()| report.model.clone()),
+            serial: masked(serial),
             firmware: report.firmware,
             count: report.count,
             history: readings(history),
@@ -242,6 +260,56 @@ pub fn attached_camera() -> Result<Option<String>, CommandError> {
 #[tauri::command]
 pub async fn identify_camera(state: State<'_, Arc<AppState>>) -> Result<String, CommandError> {
     with_camera(&state, |_| Ok(read_model(UsbTransport::open()?)?)).await
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct OwnerDto {
+    name: Option<String>,
+    artist: Option<String>,
+    copyright: Option<String>,
+}
+
+impl From<Owner> for OwnerDto {
+    fn from(o: Owner) -> Self {
+        OwnerDto {
+            name: o.name,
+            artist: o.artist,
+            copyright: o.copyright,
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn read_owner(state: State<'_, Arc<AppState>>) -> Result<OwnerDto, CommandError> {
+    with_camera(&state, |cancel| {
+        Ok(canon_ptp::read_owner(UsbTransport::open()?, cancel)?.into())
+    })
+    .await
+}
+
+/// Stores the fields that are not null in the camera.
+#[tauri::command]
+pub async fn write_owner(
+    app: AppHandle,
+    // The name of the camera whose fields were edited
+    camera: String,
+    state: State<'_, Arc<AppState>>,
+    change: OwnerDto,
+) -> Result<OwnerDto, CommandError> {
+    let change = Owner {
+        name: change.name,
+        artist: change.artist,
+        copyright: change.copyright,
+    };
+    let cameras = history_path(&app)?.with_file_name("cameras.json");
+    with_camera(&state, move |cancel| {
+        let expected = |model: &str, serial: &str| {
+            camera_name(&cameras, model, serial).is_ok_and(|name| name == camera)
+        };
+        let transport = UsbTransport::open()?;
+        Ok(canon_ptp::write_owner(transport, cancel, &change, &expected)?.into())
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -340,4 +408,16 @@ pub fn save_csv(path: PathBuf, contents: String) -> Result<(), CommandError> {
     std::fs::write(&temp, contents)
         .and_then(|()| std::fs::rename(&temp, &path))
         .map_err(other)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::masked;
+
+    #[test]
+    fn shows_only_the_end_of_a_serial_number() {
+        assert_eq!(masked("0123456789").as_deref(), Some("••••6789"));
+        assert_eq!(masked("123"), None);
+        assert_eq!(masked(""), None);
+    }
 }

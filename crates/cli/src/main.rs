@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use args::{Command, USAGE};
 use canon_ptp::usb::UsbTransport;
-use canon_ptp::{Error, ShutterReport, read_shutter_count};
+use canon_ptp::{Error, Probe, ShutterReport, probe, read_shutter_count};
 
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
@@ -23,19 +23,41 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let Command::Shutter { verbose } = command;
-    let result = UsbTransport::open().and_then(|t| read_shutter_count(t, &CANCEL));
-
-    match result {
-        Ok(report) => print_report(&report, verbose),
-        Err(e) => {
-            eprintln!("Error: {e}");
-            if let Some(help) = help_for(&e) {
-                eprintln!("\n{help}");
-            }
-            ExitCode::FAILURE
+    let result = match command {
+        Command::Shutter { verbose } => UsbTransport::open()
+            .and_then(|t| read_shutter_count(t, &CANCEL))
+            .map(|report| print_report(&report, verbose)),
+        Command::Probe => UsbTransport::open()
+            .and_then(|t| probe(t, &CANCEL, &OWNER_PROPS.map(|(prop, _)| prop)))
+            .map(|answers| print_probe(&answers)),
+    };
+    result.unwrap_or_else(|e| {
+        eprintln!("Error: {e}");
+        if let Some(help) = help_for(&e) {
+            eprintln!("\n{help}");
         }
+        ExitCode::FAILURE
+    })
+}
+
+/// Candidates for the fields a photographer can name themselves by
+const OWNER_PROPS: [(u32, &str); 3] = [
+    (0xD115, "Owner name"),
+    (0xD1D0, "Artist"),
+    (0xD1D1, "Copyright"),
+];
+
+/// Says which fields answered. Their values are not shown.
+fn print_probe(answers: &[(u32, Probe)]) -> ExitCode {
+    for (&(prop, answer), (_, name)) in answers.iter().zip(OWNER_PROPS) {
+        let answer = match answer {
+            Probe::Reported(length) => format!("reported, {length} bytes"),
+            Probe::Silent => "no value".into(),
+            Probe::Refused(code) => format!("refused (0x{code:04X})"),
+        };
+        println!("{name} (0x{prop:04X}): {answer}");
     }
+    ExitCode::SUCCESS
 }
 
 fn print_report(report: &ShutterReport, verbose: bool) -> ExitCode {

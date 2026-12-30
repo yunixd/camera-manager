@@ -1,14 +1,14 @@
 //! Reads the shutter count through Canon EOS vendor events, and can set the
 //! camera clock while it is at it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::Duration;
 
 use crate::container::u32_at;
 use crate::storage::storage;
-use crate::{DeviceInfo, Error, Session, Storage, Transport, op};
+use crate::{DeviceInfo, Error, Serial, Session, Storage, Transport, op};
 
 const EVENT_PROP_VALUE_CHANGED: u32 = 0xC189;
 const PROP_SHUTTER_COUNTER: u32 = 0xD1AC;
@@ -23,11 +23,11 @@ const CLOCK_TOLERANCE: i64 = 1;
 const MAX_EVENT_READS: u32 = 64;
 /// GeneralError, OperationNotSupported, DevicePropNotSupported
 /// EOS may answer GeneralError when asked for a property it does not have
-const PROP_UNAVAILABLE: [u16; 3] = [0x2002, 0x2005, 0x200A];
-const DEVICE_BUSY: u16 = 0x2019;
+pub(crate) const PROP_UNAVAILABLE: [u16; 3] = [0x2002, 0x2005, 0x200A];
+pub(crate) const DEVICE_BUSY: u16 = 0x2019;
 /// Number of attempts while the value has not arrived
-const ATTEMPTS: u32 = 5;
-const RETRY_WAIT: Duration = Duration::from_millis(50);
+pub(crate) const ATTEMPTS: u32 = 5;
+pub(crate) const RETRY_WAIT: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Clock {
@@ -43,6 +43,7 @@ pub enum Clock {
 #[derive(Debug)]
 pub struct ShutterReport {
     pub model: String,
+    pub serial: Serial,
     pub firmware: Option<String>,
     /// None if the camera did not report the value. Never guessed.
     pub count: Option<u32>,
@@ -61,8 +62,23 @@ pub struct ShutterReport {
     pub restore_error: Option<Error>,
 }
 
+/// How the camera answered a request for one property
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Probe {
+    /// The value arrived, by itself or when asked for. Only its length in bytes is kept, as it can be personal.
+    Reported(usize),
+    /// The request was accepted but no value arrived
+    Silent,
+    /// The response code of the refusal
+    Refused(u16),
+}
+
 #[derive(Default)]
-struct Found {
+pub(crate) struct Found {
+    /// Length of each value that arrived
+    lengths: BTreeMap<u32, usize>,
+    /// The owner fields, as sent
+    pub(crate) owner: BTreeMap<u32, Vec<u8>>,
     raw: Option<Vec<u8>>,
     seen: BTreeSet<u32>,
     battery: Option<&'static str>,
@@ -110,6 +126,10 @@ fn collect(mut bytes: &[u8], found: &mut Found) -> Result<usize, Error> {
             && let Some(prop) = u32_at(&bytes[..size], 8)
         {
             found.seen.insert(prop);
+            found.lengths.insert(prop, size - 12);
+            if crate::owner::PROPS.contains(&prop) {
+                found.owner.insert(prop, bytes[12..size].to_vec());
+            }
             if prop == PROP_SHUTTER_COUNTER {
                 found.raw = Some(bytes[12..size].to_vec());
             }
@@ -129,7 +149,7 @@ fn collect(mut bytes: &[u8], found: &mut Found) -> Result<usize, Error> {
     Ok(records)
 }
 
-fn check(cancel: &AtomicBool) -> Result<(), Error> {
+pub(crate) fn check(cancel: &AtomicBool) -> Result<(), Error> {
     if cancel.load(Ordering::SeqCst) {
         Err(Error::Cancelled)
     } else {
@@ -137,7 +157,7 @@ fn check(cancel: &AtomicBool) -> Result<(), Error> {
     }
 }
 
-fn drain_events<T: Transport>(
+pub(crate) fn drain_events<T: Transport>(
     session: &mut Session<T>,
     cancel: &AtomicBool,
     found: &mut Found,
@@ -192,6 +212,20 @@ fn sync_clock<T: Transport>(
     Ok(Clock::Failed(refused.unwrap_or_default()))
 }
 
+pub(crate) fn enter_remote_mode<T: Transport>(
+    remote: &mut OpenCamera<'_, T>,
+    cancel: &AtomicBool,
+    found: &mut Found,
+) -> Result<(), Error> {
+    // The camera may switch even if we never get the response, so mark it before sending
+    remote.mode_changed = true;
+    let session = &mut *remote.session;
+    session.transaction(op::EOS_SET_REMOTE_MODE, &[1])?;
+    check(cancel)?;
+    session.transaction(op::EOS_SET_EVENT_MODE, &[1])?;
+    drain_events(session, cancel, found)
+}
+
 fn read_in_remote_mode<T: Transport>(
     remote: &mut OpenCamera<'_, T>,
     info: &DeviceInfo,
@@ -202,13 +236,8 @@ fn read_in_remote_mode<T: Transport>(
     // Before the mode switch, while the camera is as the user left it
     found.storage = storage(remote.session, info)?;
     check(cancel)?;
-    // The camera may switch even if we never get the response, so mark it before sending
-    remote.mode_changed = true;
+    enter_remote_mode(remote, cancel, found)?;
     let session = &mut *remote.session;
-    session.transaction(op::EOS_SET_REMOTE_MODE, &[1])?;
-    check(cancel)?;
-    session.transaction(op::EOS_SET_EVENT_MODE, &[1])?;
-    drain_events(session, cancel, found)?;
 
     let mut should_request = info.operations.contains(&op::EOS_REQUEST_DEVICE_PROP_VALUE);
     for _ in 0..ATTEMPTS {
@@ -253,8 +282,8 @@ fn read_in_remote_mode<T: Transport>(
 }
 
 /// An open session. Dropping it (also on panic) tries to restore the mode and close it.
-struct OpenCamera<'a, T: Transport> {
-    session: &'a mut Session<T>,
+pub(crate) struct OpenCamera<'a, T: Transport> {
+    pub(crate) session: &'a mut Session<T>,
     mode_changed: bool,
     open: bool,
 }
@@ -310,12 +339,68 @@ pub fn read_shutter_count_and_sync<T: Transport>(
     read(transport, cancel, Some(now))
 }
 
-fn read<T: Transport>(
+/// Asks for each property and reports how the camera answered. Writes nothing.
+pub fn probe<T: Transport>(
     transport: T,
     cancel: &AtomicBool,
-    now: Option<&dyn Fn() -> u32>,
-) -> Result<ShutterReport, Error> {
+    props: &[u32],
+) -> Result<Vec<(u32, Probe)>, Error> {
     let mut session = Session::new(transport);
+    let info = open(&mut session, cancel)?;
+    let mut found = Found::default();
+    let (answers, restored) = with_camera_open(&mut session, |remote| {
+        enter_remote_mode(remote, cancel, &mut found)?;
+        if !info.operations.contains(&op::EOS_REQUEST_DEVICE_PROP_VALUE) {
+            return Err(Error::Unsupported(format!(
+                "{} cannot be asked for single properties",
+                info.model
+            )));
+        }
+        let session = &mut *remote.session;
+        let mut answers = Vec::new();
+        for &prop in props {
+            check(cancel)?;
+            let refused = match session.transaction(op::EOS_REQUEST_DEVICE_PROP_VALUE, &[prop]) {
+                Ok(_) => None,
+                Err(Error::Response { code, .. }) => Some(code),
+                Err(e) => return Err(e),
+            };
+            drain_events(session, cancel, &mut found)?;
+            let answer = match (found.lengths.get(&prop), refused) {
+                (_, Some(code)) => Probe::Refused(code),
+                (Some(&length), None) => Probe::Reported(length),
+                (None, None) => Probe::Silent,
+            };
+            answers.push((prop, answer));
+        }
+        Ok(answers)
+    });
+    finished(answers, restored)
+}
+
+/// The result of an operation that must also leave the mode restored
+pub(crate) fn finished<R>(
+    result: Result<R, Error>,
+    restored: Result<(), Error>,
+) -> Result<R, Error> {
+    match (result, restored) {
+        (Err(cause), Err(restore)) => Err(Error::RestoreFailed {
+            restore: Box::new(restore),
+            cause: Some(Box::new(cause)),
+        }),
+        (Ok(_), Err(restore)) => Err(Error::RestoreFailed {
+            restore: Box::new(restore),
+            cause: None,
+        }),
+        (result, Ok(())) => result,
+    }
+}
+
+/// Opens a session with a camera that supports the EOS remote operations.
+pub(crate) fn open<T: Transport>(
+    session: &mut Session<T>,
+    cancel: &AtomicBool,
+) -> Result<DeviceInfo, Error> {
     check(cancel)?;
     let info = DeviceInfo::parse(&session.transaction(op::GET_DEVICE_INFO, &[])?)?;
     let required = [
@@ -331,16 +416,36 @@ fn read<T: Transport>(
     }
     check(cancel)?;
     session.open()?;
+    Ok(info)
+}
 
-    let mut found = Found::default();
+/// Runs `action` on the open session, then restores the mode and closes.
+/// Returns what the action and the restore gave.
+pub(crate) fn with_camera_open<T: Transport, R>(
+    session: &mut Session<T>,
+    action: impl FnOnce(&mut OpenCamera<'_, T>) -> Result<R, Error>,
+) -> (Result<R, Error>, Result<(), Error>) {
     let mut remote = OpenCamera {
-        session: &mut session,
+        session,
         mode_changed: false,
         open: true,
     };
-    let read = read_in_remote_mode(&mut remote, &info, cancel, now, &mut found);
+    let result = action(&mut remote);
     let restored = remote.finish();
-    drop(remote);
+    (result, restored)
+}
+
+fn read<T: Transport>(
+    transport: T,
+    cancel: &AtomicBool,
+    now: Option<&dyn Fn() -> u32>,
+) -> Result<ShutterReport, Error> {
+    let mut session = Session::new(transport);
+    let info = open(&mut session, cancel)?;
+    let mut found = Found::default();
+    let (read, restored) = with_camera_open(&mut session, |remote| {
+        read_in_remote_mode(remote, &info, cancel, now, &mut found)
+    });
 
     match (read, restored) {
         (Err(cause), Err(restore)) => Err(Error::RestoreFailed {
@@ -350,6 +455,7 @@ fn read<T: Transport>(
         (Err(cause), Ok(())) => Err(cause),
         (Ok(()), restored) => Ok(ShutterReport {
             model: info.model,
+            serial: info.serial,
             firmware: Some(info.firmware).filter(|f| !f.is_empty()),
             // Only the 4-byte form is verified, so nothing else is interpreted
             count: found

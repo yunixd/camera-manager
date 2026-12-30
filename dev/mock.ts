@@ -13,7 +13,17 @@ const history = [6102, 6210, 6213, 6390, 6480, 6568, 6571].map((count, i) => ({
   model: 'Canon EOS Kiss X4',
 }));
 
-mockIPC(async (command) => {
+let owner = { name: '', artist: 'Sample Artist', copyright: '' };
+
+mockIPC(async (command, args) => {
+  // #busy: the camera cannot be opened. #fresh: nothing connected or recorded.
+  if (location.hash === '#busy' && command === 'identify_camera') {
+    throw { kind: 'busy', message: 'The camera is in use by another process (mock)' };
+  }
+  if (location.hash === '#fresh') {
+    if (command === 'attached_camera') return null;
+    if (command === 'get_history' || command === 'get_maintenance') return [];
+  }
   switch (command) {
     case 'plugin:app|version':
       return '0.1.0';
@@ -37,9 +47,18 @@ mockIPC(async (command) => {
       ];
     case 'get_history':
       return history;
+    case 'read_owner':
+      return owner;
+    case 'write_owner': {
+      const { change } = args as { change: Record<string, string | null> };
+      const given = Object.entries(change).filter(([, value]) => value !== null);
+      owner = { ...owner, ...Object.fromEntries(given) };
+      return owner;
+    }
     case 'read_shutter':
       return {
         model: history[0].model,
+        serial: '••••4821',
         firmware: '1.0.9',
         count: 6571,
         history,

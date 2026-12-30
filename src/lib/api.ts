@@ -18,6 +18,8 @@ export interface Entry {
 
 export interface ShutterResult {
   model: string;
+  /** Only the end of the number, the rest hidden */
+  serial: string | null;
   firmware: string | null;
   count: number | null;
   history: Reading[];
@@ -67,3 +69,14 @@ export const updateMaintenance = (
 export const removeMaintenance = (id: number) => invoke<Entry[]>('remove_maintenance', { id });
 export const saveCsv = (path: string, contents: string) =>
   invoke<void>('save_csv', { path, contents });
+
+/** Null: the camera does not report the field (or, when writing, leave it) */
+export interface Owner {
+  name: string | null;
+  artist: string | null;
+  copyright: string | null;
+}
+
+export const readOwner = () => invoke<Owner>('read_owner');
+export const writeOwner = (camera: string, change: Owner) =>
+  invoke<Owner>('write_owner', { camera, change });

@@ -1,28 +1,44 @@
 <script lang="ts">
   import type { Reading } from './api';
   import { formatDateTime, niceTicks } from './format';
+  import { forecast } from './life';
 
-  let { readings }: { readings: Reading[] } = $props();
+  let {
+    readings,
+    rated,
+  }: {
+    /** One camera, oldest first. Not empty. */
+    readings: Reading[];
+    rated: number | null;
+  } = $props();
 
   const height = 240;
   const margin = { top: 12, right: 16, bottom: 28, left: 56 };
+  /** How far the trend line runs on, as a share of the recorded span */
+  const AHEAD = 0.35;
 
-  let width = $state(640);
+  let width = $state(420);
   let hovered = $state<number | null>(null);
 
-  const ticks = $derived(
-    niceTicks(
-      Math.min(...readings.map((r) => r.count)),
-      Math.max(...readings.map((r) => r.count)),
-    ),
-  );
   const first = $derived(readings[0].time);
-  const last = $derived(readings[readings.length - 1].time);
+  const last = $derived(readings[readings.length - 1]);
+  const result = $derived(rated ? forecast(readings, rated) : null);
+  /** Where the pace so far leads, a little past the last reading */
+  const ahead = $derived.by(() => {
+    const at = result?.reachedAt;
+    if (!rated || !at || at <= last.time) return null;
+    const time = Math.min(last.time + (last.time - first) * AHEAD, at);
+    const count = last.count + ((rated - last.count) * (time - last.time)) / (at - last.time);
+    return { time, count };
+  });
+  const end = $derived(ahead?.time ?? last.time);
+  const counts = $derived([...readings.map((r) => r.count), ...(ahead ? [ahead.count] : [])]);
+  const ticks = $derived(niceTicks(Math.min(...counts), Math.max(...counts)));
 
   const x = (time: number) =>
-    last === first
+    end === first
       ? (margin.left + width - margin.right) / 2
-      : margin.left + ((time - first) / (last - first)) * (width - margin.left - margin.right);
+      : margin.left + ((time - first) / (end - first)) * (width - margin.left - margin.right);
   const y = (count: number) =>
     height -
     margin.bottom -
@@ -42,6 +58,8 @@
   }
 
   const day = (time: number) => formatDateTime(time).slice(0, 10);
+  const month = (time: number) =>
+    new Date(time * 1000).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 </script>
 
 <figure bind:clientWidth={width}>
@@ -49,7 +67,7 @@
     {width}
     {height}
     role="img"
-    aria-label="Shutter count over time. The table below lists every value."
+    aria-label="Shutter count over time. The History tab lists every value."
     onpointermove={nearest}
     onpointerleave={() => (hovered = null)}
   >
@@ -59,18 +77,21 @@
         {tick.toLocaleString('en-US')}
       </text>
     {/each}
-    <text x={x(first)} y={height - 8} text-anchor={first === last ? 'middle' : 'start'}>
+    <text x={x(first)} y={height - 8} text-anchor={first === end ? 'middle' : 'start'}>
       {day(first)}
     </text>
-    {#if day(first) !== day(last)}
-      <text x={x(last)} y={height - 8} text-anchor="end">{day(last)}</text>
+    {#if day(first) !== day(end)}
+      <text x={x(end)} y={height - 8} text-anchor="end">{day(end)}</text>
     {/if}
     <polyline {points} />
+    {#if ahead}
+      <line class="trend" x1={x(last.time)} y1={y(last.count)} x2={x(ahead.time)} y2={y(ahead.count)} />
+    {/if}
     {#if shown}
       <line class="cursor" x1={x(shown.time)} x2={x(shown.time)} y1={margin.top} y2={height - margin.bottom} />
       <circle cx={x(shown.time)} cy={y(shown.count)} r="5" />
     {:else}
-      <circle cx={x(last)} cy={y(readings[readings.length - 1].count)} r="4" />
+      <circle cx={x(last.time)} cy={y(last.count)} r="4" />
     {/if}
   </svg>
   {#if shown}
@@ -81,6 +102,20 @@
   {/if}
 </figure>
 
+{#if rated}
+  <p>
+    {#if last.count >= rated}
+      Rating passed
+    {:else if !result?.reachedAt}
+      Forecast after a week of use
+    {:else if result.yearsLeft! > 50}
+      {rated.toLocaleString('en-US')} shots: over 50 years away
+    {:else}
+      {rated.toLocaleString('en-US')} shots around <strong>{month(result.reachedAt)}</strong>
+    {/if}
+  </p>
+{/if}
+
 <style>
   figure {
     position: relative;
@@ -88,6 +123,9 @@
   }
   svg {
     display: block;
+  }
+  p {
+    margin: 8px 8px 0;
   }
   text {
     fill: var(--muted);
@@ -105,6 +143,12 @@
     stroke: var(--data);
     stroke-width: 2;
     stroke-linejoin: round;
+  }
+  .trend {
+    stroke: var(--data);
+    stroke-width: 2;
+    stroke-dasharray: 5 5;
+    opacity: 0.6;
   }
   circle {
     fill: var(--data);

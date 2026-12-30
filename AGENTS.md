@@ -5,6 +5,13 @@
 - Use English only for everything in this project: code, identifiers, code comments,
   UI text, error messages, log output, CLI help, tests, documentation, and commit messages.
 
+## UI
+
+- Keep the design simple.
+- Do not add explanatory text, such as "Press button B and X becomes Y". Labels
+  and controls should speak for themselves.
+- Only where an explanation is truly needed, keep it short.
+
 ## System changes
 
 Always ask the user for permission BEFORE making any change that affects the system

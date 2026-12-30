@@ -44,11 +44,11 @@ export function cleaningDue(
   if (!cleaning) return null;
   const { remindMonths, remindShots } = settings;
   if (remindShots !== null && cleaning.shots !== null && cleaning.shots >= remindShots) {
-    return `Time to clean: ${cleaning.shots.toLocaleString('en-US')} shots since the last cleaning.`;
+    return `Cleaning due: ${cleaning.shots.toLocaleString('en-US')} shots`;
   }
   // An average month
   if (remindMonths !== null && cleaning.days >= Math.round(remindMonths * 30.44)) {
-    return `Time to clean: the last cleaning was ${cleaning.days} days ago.`;
+    return `Cleaning due: ${cleaning.days} days`;
   }
   return null;
 }

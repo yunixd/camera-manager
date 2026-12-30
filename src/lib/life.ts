@@ -14,7 +14,11 @@ const RATINGS: [number, string[]][] = [
 ];
 
 export function ratedCycles(model: string): number | null {
-  const name = model.replace(/^Canon (EOS )?/i, '').toLowerCase();
+  // A second body of the same model is numbered "(2)"
+  const name = model
+    .replace(/^Canon (EOS )?/i, '')
+    .replace(/ \(\d+\)$/, '')
+    .toLowerCase();
   const found = RATINGS.find(([, names]) => names.some((n) => n.toLowerCase() === name));
   return found ? found[0] : null;
 }
@@ -27,21 +31,36 @@ const MIN_DAYS = 7;
 export function forecast(history: Reading[], rated: number) {
   const first = history.at(0);
   const last = history.at(-1);
-  if (!first || !last) return { used: 0, yearsLeft: null };
+  if (!first || !last) return { used: 0, yearsLeft: null, reachedAt: null };
   const days = (last.time - first.time) / DAY;
   const shots = last.count - first.count;
   const yearsLeft =
     days >= MIN_DAYS && shots > 0 ? Math.max(rated - last.count, 0) / (shots / days) / 365 : null;
-  return { used: last.count / rated, yearsLeft };
+  const reachedAt = yearsLeft === null ? null : last.time + yearsLeft * 365 * DAY;
+  return { used: last.count / rated, yearsLeft, reachedAt };
+}
+
+const ratedKey = (model: string) => `rated-cycles:${model}`;
+
+/** The rating the user entered for this camera, or the reference one */
+export function loadRated(model: string): number | null {
+  const own = Number(localStorage.getItem(ratedKey(model)));
+  return own > 0 ? own : ratedCycles(model);
+}
+
+/** A value that is not positive goes back to the reference rating */
+export function storeRated(model: string, value: number) {
+  if (value > 0) localStorage.setItem(ratedKey(model), String(value));
+  else localStorage.removeItem(ratedKey(model));
 }
 
 export function alerts(battery: string | null, free: number | null, total: number | null) {
   const found: string[] = [];
   if (battery === 'Low' || battery === '25%') {
-    found.push('The battery is low. Charge it before shooting.');
+    found.push('Battery low');
   }
   if (free !== null && total !== null && total > 0 && free / total < 0.1) {
-    found.push('The card is almost full.');
+    found.push('Card almost full');
   }
   return found;
 }

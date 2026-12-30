@@ -13,6 +13,10 @@ describe('rated shutter life', () => {
     expect(ratedCycles('Canon EOS 7D')).toBe(150_000);
   });
 
+  it('rates a second body of a model like the first', () => {
+    expect(ratedCycles('Canon EOS Kiss X4 (2)')).toBe(100_000);
+  });
+
   it('does not guess for a model it does not know', () => {
     expect(ratedCycles('Canon EOS R100')).toBeNull();
   });
@@ -24,6 +28,12 @@ describe('forecast', () => {
     const result = forecast([reading(0, 9_900), reading(10, 10_000)], 100_000);
     expect(result.used).toBeCloseTo(0.1);
     expect(result.yearsLeft).toBeCloseTo(9_000 / 365);
+  });
+
+  it('says when the rating would be reached', () => {
+    const result = forecast([reading(0, 9_900), reading(10, 10_000)], 100_000);
+    expect(result.reachedAt).toBeCloseTo((10 + 9_000) * DAY);
+    expect(forecast([reading(0, 5), reading(30, 5)], 100_000).reachedAt).toBeNull();
   });
 
   it('gives no estimate from less than a week of readings', () => {
@@ -38,10 +48,10 @@ describe('forecast', () => {
 describe('alerts', () => {
   it('warns about a low battery and a nearly full card', () => {
     expect(alerts('Low', 1e9, 64e9)).toEqual([
-      'The battery is low. Charge it before shooting.',
-      'The card is almost full.',
+      'Battery low',
+      'Card almost full',
     ]);
-    expect(alerts('25%', 30e9, 64e9)).toEqual(['The battery is low. Charge it before shooting.']);
+    expect(alerts('25%', 30e9, 64e9)).toEqual(['Battery low']);
   });
 
   it('stays quiet when all is well or unknown', () => {

@@ -64,10 +64,7 @@
       {#if pane === 'general'}
         <div class="group">
           <label class="row">
-            <span>
-              Sync the camera clock
-              <small>Sets it to the Mac's time when the camera is read.</small>
-            </span>
+            <span>Sync the camera clock</span>
             <input
               type="checkbox"
               role="switch"
@@ -77,10 +74,6 @@
           </label>
         </div>
       {:else if pane === 'cleaning'}
-        <p class="intro">
-          A reminder appears in the main window, counted from the last cleaning in the Maintenance
-          log.
-        </p>
         {#each reminders as reminder (reminder.key)}
           <div class="group">
             <label class="row">
@@ -206,11 +199,6 @@
   }
   .row + .row {
     border-top: 1px solid var(--line);
-  }
-  small {
-    display: block;
-    color: var(--muted);
-    font-size: 12px;
   }
   .intro {
     margin: 0 2px 12px;

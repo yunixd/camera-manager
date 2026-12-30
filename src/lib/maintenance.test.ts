@@ -44,10 +44,10 @@ describe('cleaning reminder', () => {
 
   it('is due after the months or the shots, whichever comes first', () => {
     expect(cleaningDue({ days: 183, shots: 10 }, settings)).toBe(
-      'Time to clean: the last cleaning was 183 days ago.',
+      'Cleaning due: 183 days',
     );
     expect(cleaningDue({ days: 1, shots: 5000 }, settings)).toBe(
-      'Time to clean: 5,000 shots since the last cleaning.',
+      'Cleaning due: 5,000 shots',
     );
   });
 

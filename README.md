@@ -4,28 +4,34 @@ A small macOS app for looking after a Canon EOS camera over USB.
 
 This is an unofficial project. It is not affiliated with or endorsed by Canon.
 
-![Camera Manager showing the shutter count, battery, card space, clock,
-firmware and count history](docs/screenshot.png)
+![Camera Manager showing the lens, shutter count, shutter wear, battery, card
+space, clock and firmware](docs/screenshot.png)
 
 The screenshot shows sample data.
 
 ## Features
 
-- Shutter count, with history and a life scale against the rated cycles
+- Shutter count and wear against the rated cycles, with history
+- A chart with a trend line and the month the rating would be reached
 - Battery level and free space on the card
 - Firmware version
 - Camera clock sync with the Mac
 - Attached lens name
+- Owner name, artist and copyright stored in the camera, with a copyright
+  template (on the Care tab)
+- Serial number, partly hidden, so two bodies of one model are kept apart
+- A short guide when the camera cannot be reached
 - Maintenance log, with a cleaning reminder
 - Settings from the menu bar (Command-comma)
-- Warnings for a low battery and a nearly full card; the life scale changes
+- Warnings for a low battery and a nearly full card; the wear bar changes
   color from 80% of the rated cycles
 - CSV export
 
-The only setting the app changes on the camera is the clock, when it differs
-from the Mac by more than one second; this can be turned off in Settings. While reading, it switches the camera into remote
-mode and switches it back afterwards. It never deletes or changes photos or
-shooting settings. All data stays on your Mac.
+The app changes two things on the camera. It sets the clock when it differs from
+the Mac by more than one second, which can be turned off in Settings, and it
+stores the owner name, artist and copyright when you press Save. While reading,
+it switches the camera into remote mode and switches it back afterwards. It never
+deletes or changes photos or shooting settings. All data stays on your Mac.
 
 ## Requirements
 
@@ -57,7 +63,7 @@ If you prefer not to do this, build the app from source.
 
 ## Use
 
-Connect the camera, turn it on and press Read. If the app reports that another
+Connect the camera and turn it on. It is read automatically. If the app reports that another
 program is using the camera, quit that program (for example Photos or Image
 Capture) and try again.
 
@@ -88,7 +94,8 @@ writes to the tap with a deploy key stored in the `TAP_DEPLOY_KEY` secret.
 
 ## Data
 
-History and the maintenance log are JSON files in
+History, the maintenance log and the serial numbers that tell cameras apart are
+JSON files in
 `~/Library/Application Support/dev.local.camera-manager/`.
 
 ## License

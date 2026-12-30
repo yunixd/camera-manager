@@ -4,7 +4,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use canon_ptp::{
-    Clock, Error, Transport, op, read_model, read_shutter_count, read_shutter_count_and_sync,
+    Clock, Error, Owner, Probe, Transport, op, probe, read_model, read_owner, read_shutter_count,
+    read_shutter_count_and_sync, write_owner,
 };
 
 const OK: u16 = 0x2001;
@@ -36,6 +37,10 @@ struct FakeCamera {
     sent: Vec<(u16, Vec<u32>)>,
     /// Data sent to the camera
     written: Vec<Vec<u8>>,
+    /// Properties that send their value when asked, and take a new one
+    props: HashMap<u32, Vec<u8>>,
+    /// Accept writes without keeping the value
+    forgets_writes: bool,
     /// Response code for a data phase (OK if unset)
     refuse_write: Option<u16>,
     replies: VecDeque<Result<Vec<u8>, ()>>,
@@ -175,6 +180,10 @@ impl Transport for &mut FakeCamera {
         if bytes[4] == 2 {
             self.written.push(bytes[12..].to_vec());
             let response = self.refuse_write.unwrap_or(OK);
+            let prop = u32::from_le_bytes(bytes[16..20].try_into().unwrap());
+            if response == OK && !self.forgets_writes && self.props.contains_key(&prop) {
+                self.props.insert(prop, bytes[20..].to_vec());
+            }
             self.replies.push_back(Ok(container(3, response, tid, &[])));
             return Ok(());
         }
@@ -227,6 +236,12 @@ impl Transport for &mut FakeCamera {
             && let Some(block) = self.on_request.take()
         {
             self.events.push_back(block);
+        }
+        if code == op::EOS_REQUEST_DEVICE_PROP_VALUE
+            && let Some(value) = self.props.get(&first)
+        {
+            self.events
+                .push_back(event_block(&[prop_event(first, value)]));
         }
         let mut replies = Vec::new();
         if let Some(data) = data {
@@ -647,4 +662,136 @@ fn leaves_the_lens_unknown_when_empty_or_unreadable() {
         let report = read_shutter_count(&mut cam, &cancel).unwrap();
         assert_eq!(report.lens, None);
     }
+}
+
+#[test]
+fn reports_the_serial_number_without_printing_it() {
+    let mut cam = FakeCamera::with_count(7);
+    let report = read_shutter_count(&mut cam, &not_cancelled()).unwrap();
+    assert_eq!(report.serial.as_str(), "SERIAL-DUMMY");
+    assert!(!format!("{report:?}").contains("SERIAL-DUMMY"));
+}
+
+#[test]
+fn probes_owner_properties_without_keeping_their_values() {
+    let mut cam = FakeCamera::eos();
+    cam.fail
+        .insert((op::EOS_REQUEST_DEVICE_PROP_VALUE, 0xD1D1), GENERAL_ERROR);
+    cam.events
+        .push_back(event_block(&[prop_event(0xD115, b"Someone\0")]));
+    let found = probe(&mut cam, &not_cancelled(), &[0xD115, 0xD1D0, 0xD1D1]).unwrap();
+    assert_eq!(
+        found,
+        [
+            (0xD115, Probe::Reported(8)),
+            (0xD1D0, Probe::Silent),
+            (0xD1D1, Probe::Refused(GENERAL_ERROR)),
+        ]
+    );
+    assert!(cam.written.is_empty());
+    assert_restored(&cam);
+}
+
+fn with_owner() -> FakeCamera {
+    let mut cam = FakeCamera::eos();
+    cam.operations.push(op::EOS_SET_DEVICE_PROP_VALUE_EX);
+    cam.props = HashMap::from([
+        (0xD115, b"\0".to_vec()),
+        (0xD1D0, b"Old Artist\0\0\0".to_vec()),
+        (0xD1D1, vec![0; 64]),
+    ]);
+    cam
+}
+
+fn owner(name: Option<&str>, artist: Option<&str>, copyright: Option<&str>) -> Owner {
+    Owner {
+        name: name.map(Into::into),
+        artist: artist.map(Into::into),
+        copyright: copyright.map(Into::into),
+    }
+}
+
+#[test]
+fn reads_the_owner_fields() {
+    let mut cam = with_owner();
+    let found = read_owner(&mut cam, &not_cancelled()).unwrap();
+    assert_eq!(found, owner(Some(""), Some("Old Artist"), Some("")));
+    assert!(cam.written.is_empty());
+    assert_restored(&cam);
+}
+
+#[test]
+fn writes_only_the_fields_given_and_reads_them_back() {
+    let mut cam = with_owner();
+    let change = owner(None, Some("New"), None);
+    let found = write_owner(&mut cam, &not_cancelled(), &change, &|_, _| true).unwrap();
+    assert_eq!(found, owner(Some(""), Some("New"), Some("")));
+    let mut expected: Vec<u8> = [12u32, 0xD1D0]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    expected.extend(b"New\0");
+    assert_eq!(cam.written, [expected]);
+    assert_restored(&cam);
+}
+
+#[test]
+fn rejects_text_the_camera_cannot_hold_before_talking_to_it() {
+    for text in ["\u{a9} me", "line\nbreak", &"x".repeat(64)] {
+        let mut cam = with_owner();
+        let change = owner(None, Some(text), None);
+        let err = write_owner(&mut cam, &not_cancelled(), &change, &|_, _| true).unwrap_err();
+        assert!(matches!(err, Error::Invalid(_)), "{err:?}");
+        assert!(cam.sent.is_empty());
+    }
+}
+
+#[test]
+fn says_so_when_the_camera_does_not_keep_a_value() {
+    let mut cam = with_owner();
+    cam.forgets_writes = true;
+    let change = owner(Some("Me"), None, None);
+    let err = write_owner(&mut cam, &not_cancelled(), &change, &|_, _| true).unwrap_err();
+    assert!(matches!(err, Error::NotKept(_)), "{err:?}");
+    assert_restored(&cam);
+}
+
+#[test]
+fn does_not_write_a_field_the_camera_does_not_report() {
+    let mut cam = with_owner();
+    cam.props.remove(&0xD1D1);
+    let change = owner(Some("Me"), None, Some("Mine"));
+    let err = write_owner(&mut cam, &not_cancelled(), &change, &|_, _| true).unwrap_err();
+    assert!(matches!(err, Error::Unsupported(_)), "{err:?}");
+    assert!(cam.written.is_empty());
+    assert_restored(&cam);
+}
+
+#[test]
+fn does_not_write_to_a_camera_other_than_the_one_expected() {
+    let mut cam = with_owner();
+    let change = owner(Some("Me"), None, None);
+    let other = |_: &str, serial: &str| serial == "ANOTHER";
+    let err = write_owner(&mut cam, &not_cancelled(), &change, &other).unwrap_err();
+    assert!(matches!(err, Error::Invalid(_)), "{err:?}");
+    assert!(cam.written.is_empty());
+    assert!(cam.mode_calls().is_empty());
+    assert_eq!(cam.sent_ops().last(), Some(&op::CLOSE_SESSION));
+}
+
+#[test]
+fn does_not_accept_text_without_an_end_or_too_long() {
+    let mut cam = with_owner();
+    cam.props.insert(0xD1D0, b"cut off".to_vec());
+    cam.props.insert(0xD1D1, [vec![b'x'; 64], vec![0]].concat());
+    let found = read_owner(&mut cam, &not_cancelled()).unwrap();
+    assert_eq!(found, owner(Some(""), None, None));
+}
+
+#[test]
+fn reads_the_owner_from_a_camera_that_cannot_be_written() {
+    let mut cam = with_owner();
+    cam.operations
+        .retain(|&o| o != op::EOS_SET_DEVICE_PROP_VALUE_EX);
+    assert!(read_owner(&mut cam, &not_cancelled()).is_ok());
 }
