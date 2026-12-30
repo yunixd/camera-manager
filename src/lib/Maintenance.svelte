@@ -16,6 +16,7 @@
 
   let {
     model,
+    name,
     drafts,
     edits,
     history,
@@ -23,6 +24,8 @@
     log = $bindable(),
   }: {
     model: string;
+    /** What the user calls the camera */
+    name: string;
     drafts: Drafts;
     edits: Edits;
     history: Reading[];
@@ -170,7 +173,7 @@
       {/each}
     </ul>
   {:else}
-    <p class="muted">Nothing recorded for {model} yet.</p>
+    <p class="muted">Nothing recorded for {name} yet.</p>
   {/if}
 </div>
 

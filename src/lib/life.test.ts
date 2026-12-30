@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alerts, forecast, ratedCycles } from './life';
+import { alerts, currentShutter, forecast, ratedCycles } from './life';
 
 const DAY = 24 * 60 * 60;
 const reading = (day: number, count: number) => ({ time: day * DAY, count, model: 'm' });
@@ -46,16 +46,65 @@ describe('forecast', () => {
 });
 
 describe('alerts', () => {
+  const limits = { batteryAlert: 25, cardAlert: 10 } as const;
+
   it('warns about a low battery and a nearly full card', () => {
-    expect(alerts('Low', 1e9, 64e9)).toEqual([
-      'Battery low',
-      'Card almost full',
-    ]);
-    expect(alerts('25%', 30e9, 64e9)).toEqual(['Battery low']);
+    expect(alerts('Low', 1e9, 64e9, limits)).toEqual(['Battery low', 'Card almost full']);
+    expect(alerts('25%', 30e9, 64e9, limits)).toEqual(['Battery low']);
   });
 
   it('stays quiet when all is well or unknown', () => {
-    expect(alerts('100%', 30e9, 64e9)).toEqual([]);
-    expect(alerts(null, null, null)).toEqual([]);
+    expect(alerts('100%', 30e9, 64e9, limits)).toEqual([]);
+    expect(alerts(null, null, null, limits)).toEqual([]);
+  });
+
+  it('warns at the chosen levels', () => {
+    expect(alerts('50%', 10e9, 64e9, { batteryAlert: 50, cardAlert: 20 })).toEqual([
+      'Battery low',
+      'Card almost full',
+    ]);
+    expect(alerts('25%', 5e9, 64e9, { batteryAlert: 0, cardAlert: 5 })).toEqual([]);
+    expect(alerts('Low', 30e9, 64e9, { batteryAlert: 0, cardAlert: 5 })).toEqual(['Battery low']);
+  });
+
+  it('can be turned off', () => {
+    expect(alerts('Low', 0, 64e9, { batteryAlert: null, cardAlert: null })).toEqual([]);
+  });
+});
+
+describe('the shutter now in the camera', () => {
+  // Noon, so that the local date is the same in every time zone
+  const at = (day: number, count: number) => ({
+    time: new Date(2026, 0, day, 12).getTime() / 1000,
+    count,
+    model: 'm',
+  });
+  const replaced = (day: number, count: number) => ({ time: at(day, count).time, count });
+
+  it('is the only one there was when nothing says otherwise', () => {
+    const readings = [at(1, 10), at(9, 20)];
+    expect(currentShutter(readings, null)).toEqual({ readings, base: 0 });
+  });
+
+  it('starts over when the count goes down', () => {
+    const readings = [at(1, 90_000), at(9, 20), at(19, 50)];
+    expect(currentShutter(readings, null)).toEqual({ readings: readings.slice(1), base: 0 });
+  });
+
+  it('counts from the reset if the camera kept counting', () => {
+    const readings = [at(1, 900), at(9, 1000), at(19, 1100)];
+    const since = currentShutter(readings, replaced(9, 1000));
+    expect(since).toEqual({ readings: readings.slice(1), base: 1000 });
+  });
+
+  it('does not subtract anything if the counter went down after the reset', () => {
+    const readings = [at(1, 90_000), at(12, 20)];
+    const since = currentShutter(readings, replaced(10, 90_000));
+    expect(since).toEqual({ readings: readings.slice(1), base: 0 });
+  });
+
+  it('counts from the reset before anything new has been read', () => {
+    const since = currentShutter([at(1, 900)], replaced(10, 900));
+    expect(since).toEqual({ readings: [], base: 900 });
   });
 });

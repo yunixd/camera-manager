@@ -6,10 +6,15 @@
   let {
     readings,
     rated,
+    since,
+    base,
   }: {
     /** One camera, oldest first. Not empty. */
     readings: Reading[];
     rated: number | null;
+    /** The readings of the shutter now in the camera, and the count it started at */
+    since: Reading[];
+    base: number;
   } = $props();
 
   const height = 240;
@@ -22,13 +27,15 @@
 
   const first = $derived(readings[0].time);
   const last = $derived(readings[readings.length - 1]);
-  const result = $derived(rated ? forecast(readings, rated) : null);
+  /** The count at which the shutter reaches its rating */
+  const limit = $derived(rated ? base + rated : null);
+  const result = $derived(limit ? forecast(since, limit) : null);
   /** Where the pace so far leads, a little past the last reading */
   const ahead = $derived.by(() => {
     const at = result?.reachedAt;
-    if (!rated || !at || at <= last.time) return null;
+    if (!limit || !at || at <= last.time) return null;
     const time = Math.min(last.time + (last.time - first) * AHEAD, at);
-    const count = last.count + ((rated - last.count) * (time - last.time)) / (at - last.time);
+    const count = last.count + ((limit - last.count) * (time - last.time)) / (at - last.time);
     return { time, count };
   });
   const end = $derived(ahead?.time ?? last.time);
@@ -104,7 +111,7 @@
 
 {#if rated}
   <p>
-    {#if last.count >= rated}
+    {#if last.count >= limit!}
       Rating passed
     {:else if !result?.reachedAt}
       Forecast after a week of use

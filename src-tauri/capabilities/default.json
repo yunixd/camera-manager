@@ -2,5 +2,5 @@
   "identifier": "default",
   "description": "The main window: core features and the file dialogs",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-save"]
+  "permissions": ["core:default", "core:app:allow-set-app-theme", "dialog:allow-save"]
 }

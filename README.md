@@ -12,20 +12,22 @@ The screenshot shows sample data.
 ## Features
 
 - Shutter count and wear against the rated cycles, with history
+- Wear counted afresh after a shutter replacement
 - A chart with a trend line and the month the rating would be reached
 - Battery level and free space on the card
 - Firmware version
-- Camera clock sync with the Mac
+- Camera clock sync with the Mac, automatic or on demand
 - Attached lens name
 - Owner name, artist and copyright stored in the camera, with a copyright
   template (on the Care tab)
 - Serial number, partly hidden, so two bodies of one model are kept apart
 - A short guide when the camera cannot be reached
 - Maintenance log, with a cleaning reminder
-- Settings from the menu bar (Command-comma)
+- Settings from the menu bar (Command-comma): appearance, reading on connect,
+  camera names, rated shutter life, shutter replacement and alert levels
 - Warnings for a low battery and a nearly full card; the wear bar changes
   color from 80% of the rated cycles
-- CSV export
+- CSV export of the shutter history and the maintenance log
 
 The app changes two things on the camera. It sets the clock when it differs from
 the Mac by more than one second, which can be turned off in Settings, and it

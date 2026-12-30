@@ -1,7 +1,8 @@
-use crate::{DeviceInfo, Error, Session, Transport, op};
+use crate::{DeviceInfo, Error, Serial, Session, Transport, op};
 
-/// The model name, read without opening a session.
-pub fn read_model<T: Transport>(transport: T) -> Result<String, Error> {
+/// The model name and serial number, read without opening a session.
+pub fn read_identity<T: Transport>(transport: T) -> Result<(String, Serial), Error> {
     let info = Session::new(transport).transaction(op::GET_DEVICE_INFO, &[])?;
-    Ok(DeviceInfo::parse(&info)?.model)
+    let info = DeviceInfo::parse(&info)?;
+    Ok((info.model, info.serial))
 }

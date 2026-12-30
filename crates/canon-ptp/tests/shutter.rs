@@ -4,8 +4,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use canon_ptp::{
-    Clock, Error, Owner, Probe, Transport, op, probe, read_model, read_owner, read_shutter_count,
-    read_shutter_count_and_sync, write_owner,
+    Clock, Error, Owner, Probe, Transport, op, probe, read_identity, read_owner,
+    read_shutter_count, read_shutter_count_and_sync, write_owner,
 };
 
 const OK: u16 = 0x2001;
@@ -39,6 +39,8 @@ struct FakeCamera {
     written: Vec<Vec<u8>>,
     /// Properties that send their value when asked, and take a new one
     props: HashMap<u32, Vec<u8>>,
+    /// Report no serial number
+    no_serial: bool,
     /// Accept writes without keeping the value
     forgets_writes: bool,
     /// Response code for a data phase (OK if unset)
@@ -73,7 +75,7 @@ fn ptp_string(s: &str) -> Vec<u8> {
     out
 }
 
-fn device_info(operations: &[u16]) -> Vec<u8> {
+fn device_info(operations: &[u16], serial: &str) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&100u16.to_le_bytes()); // StandardVersion
     out.extend_from_slice(&11u32.to_le_bytes()); // VendorExtensionID
@@ -87,7 +89,7 @@ fn device_info(operations: &[u16]) -> Vec<u8> {
     out.extend(ptp_string("Canon Inc."));
     out.extend(ptp_string("Canon EOS Kiss X4"));
     out.extend(ptp_string("3-1.0.0"));
-    out.extend(ptp_string("SERIAL-DUMMY"));
+    out.extend(ptp_string(serial));
     out
 }
 
@@ -221,7 +223,10 @@ impl Transport for &mut FakeCamera {
             return Ok(());
         }
         let data = match code {
-            op::GET_DEVICE_INFO => Some(device_info(&self.operations)),
+            op::GET_DEVICE_INFO => {
+                let serial = if self.no_serial { "" } else { "SERIAL-DUMMY" };
+                Some(device_info(&self.operations, serial))
+            }
             op::EOS_GET_EVENT => Some(self.events.pop_front().unwrap_or_else(|| event_block(&[]))),
             op::GET_STORAGE_IDS => {
                 let mut ids = 2u32.to_le_bytes().to_vec();
@@ -608,7 +613,9 @@ fn reading_alone_never_writes() {
 #[test]
 fn reads_the_model_without_opening_a_session() {
     let mut cam = FakeCamera::eos();
-    assert_eq!(read_model(&mut cam).unwrap(), "Canon EOS Kiss X4");
+    let (model, serial) = read_identity(&mut cam).unwrap();
+    assert_eq!(model, "Canon EOS Kiss X4");
+    assert_eq!(serial.as_str(), "SERIAL-DUMMY");
     assert_eq!(cam.sent_ops(), [op::GET_DEVICE_INFO]);
 }
 
@@ -777,6 +784,17 @@ fn does_not_write_to_a_camera_other_than_the_one_expected() {
     assert!(cam.written.is_empty());
     assert!(cam.mode_calls().is_empty());
     assert_eq!(cam.sent_ops().last(), Some(&op::CLOSE_SESSION));
+}
+
+#[test]
+fn does_not_write_to_a_camera_that_cannot_be_told_apart() {
+    let mut cam = with_owner();
+    cam.no_serial = true;
+    let change = owner(Some("Me"), None, None);
+    let err = write_owner(&mut cam, &not_cancelled(), &change, &|_, _| true).unwrap_err();
+    assert!(matches!(err, Error::Unsupported(_)), "{err:?}");
+    assert!(cam.written.is_empty());
+    assert!(cam.mode_calls().is_empty());
 }
 
 #[test]

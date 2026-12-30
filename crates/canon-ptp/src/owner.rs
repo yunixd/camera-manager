@@ -172,6 +172,11 @@ pub fn write_owner<T: Transport>(
     let refuse = |info: &DeviceInfo| {
         require(info, op::EOS_REQUEST_DEVICE_PROP_VALUE)?;
         require(info, op::EOS_SET_DEVICE_PROP_VALUE_EX)?;
+        // Two bodies of one model would look the same
+        if info.serial.as_str().is_empty() {
+            let message = format!("{} reports no serial number", info.model);
+            return Err(Error::Unsupported(message));
+        }
         if !expected(&info.model, info.serial.as_str()) {
             let message = "Another camera is connected. Read it first".into();
             return Err(Error::Invalid(message));

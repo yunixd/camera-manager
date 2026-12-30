@@ -1,4 +1,5 @@
 import type { Reading } from './api';
+import type { Settings } from './settings';
 
 /**
  * Commonly quoted shutter ratings, by the names a camera can report. They are
@@ -40,6 +41,40 @@ export function forecast(history: Reading[], rated: number) {
   return { used: last.count / rated, yearsLeft, reachedAt };
 }
 
+/** When the user put the count back to zero, and what it was then */
+export type Replacement = { time: number; count: number };
+
+/**
+ * The readings of the shutter now in the camera, and the count it started at.
+ * A count that goes down means the counter was reset; otherwise a replacement
+ * entered by the user says where to count from. `history` holds one camera.
+ */
+export function currentShutter(history: Reading[], replaced: Replacement | null) {
+  let reset = 0;
+  history.forEach((r, i) => {
+    if (i && r.count < history[i - 1].count) reset = i;
+  });
+  if (!replaced || (reset && history[reset].time >= replaced.time)) {
+    return { readings: history.slice(reset), base: 0 };
+  }
+  return { readings: history.filter((r) => r.time >= replaced.time), base: replaced.count };
+}
+
+const replacedKey = (model: string) => `shutter-replaced:${model}`;
+
+export function loadReplaced(model: string): Replacement | null {
+  try {
+    return JSON.parse(localStorage.getItem(replacedKey(model)) ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
+export function storeReplaced(model: string, replaced: Replacement | null) {
+  if (replaced) localStorage.setItem(replacedKey(model), JSON.stringify(replaced));
+  else localStorage.removeItem(replacedKey(model));
+}
+
 const ratedKey = (model: string) => `rated-cycles:${model}`;
 
 /** The rating the user entered for this camera, or the reference one */
@@ -54,13 +89,25 @@ export function storeRated(model: string, value: number) {
   else localStorage.removeItem(ratedKey(model));
 }
 
-export function alerts(battery: string | null, free: number | null, total: number | null) {
+type Limits = Pick<Settings, 'batteryAlert' | 'cardAlert'>;
+
+export function lowBattery(battery: string | null, at: Limits['batteryAlert']) {
+  if (battery === null || at === null) return false;
+  return (battery === 'Low' ? 0 : parseInt(battery, 10)) <= at;
+}
+
+export function lowCard(free: number | null, total: number | null, below: Limits['cardAlert']) {
+  return below !== null && free !== null && total !== null && total > 0 && free / total < below / 100;
+}
+
+export function alerts(
+  battery: string | null,
+  free: number | null,
+  total: number | null,
+  { batteryAlert, cardAlert }: Limits,
+) {
   const found: string[] = [];
-  if (battery === 'Low' || battery === '25%') {
-    found.push('Battery low');
-  }
-  if (free !== null && total !== null && total > 0 && free / total < 0.1) {
-    found.push('Card almost full');
-  }
+  if (lowBattery(battery, batteryAlert)) found.push('Battery low');
+  if (lowCard(free, total, cardAlert)) found.push('Card almost full');
   return found;
 }

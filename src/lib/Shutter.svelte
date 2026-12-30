@@ -15,17 +15,27 @@
   } from './api';
   import Chart from './Chart.svelte';
   import ConnectGuide from './ConnectGuide.svelte';
-  import { historyCsv } from './csv';
+  import { loadName, storeName } from './cameras';
+  import { historyCsv, maintenanceCsv } from './csv';
   import type { Drafts, Edits } from './drafts';
   import { formatDateTime, formatDrift, formatGigabytes } from './format';
   import Life from './Life.svelte';
-  import { alerts, loadRated, storeRated } from './life';
+  import {
+    alerts,
+    currentShutter,
+    loadRated,
+    loadReplaced,
+    lowBattery,
+    lowCard,
+    storeRated,
+    storeReplaced,
+    type Replacement,
+  } from './life';
   import { cleaningDue, lastCleaning } from './maintenance';
   import Maintenance from './Maintenance.svelte';
   import OwnerPanel from './OwnerPanel.svelte';
   import type { Watch } from './presence';
   import Problem from './Problem.svelte';
-  import RatedLife from './RatedLife.svelte';
   import { loadSettings, parseSettings } from './settings';
 
   let {
@@ -48,7 +58,7 @@
     },
     { name: 'History', icon: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2' },
     { name: 'Chart', icon: 'M4 4v16h16M7 15l4-5 3 3 5-6' },
-    { name: 'Care', icon: 'M14.5 6.5a4 4 0 015-5l-3 3 .5 2.5 2.5.5 3-3a4 4 0 01-5 5L8 19a2.1 2.1 0 01-3-3z' },
+    { name: 'Care', icon: 'M9 4H6v17h12V4h-3M9 2.5h6v3H9zM9 13l2 2 4-4' },
   ] as const;
   const EXPORT = 'M12 15V3M8 7l4-4 4 4M6 11H4v10h16V11h-2';
 
@@ -73,6 +83,19 @@
     });
     return () => void unlisten.then((stop) => stop());
   });
+  $effect(() => {
+    type Change = { model: string; rated?: number; name?: string; replaced?: Replacement | null };
+    const unlisten = listen<Change>(
+      'camera-changed',
+      ({ payload }) => {
+        if (payload.rated !== undefined) storeRated(payload.model, payload.rated);
+        if (payload.name !== undefined) storeName(payload.model, payload.name);
+        if (payload.replaced !== undefined) storeReplaced(payload.model, payload.replaced);
+        entered += 1;
+      },
+    );
+    return () => void unlisten.then((stop) => stop());
+  });
   // The reminder needs the log even if the Maintenance tab is never opened
   getMaintenance().then(
     (l) => (log = l),
@@ -90,18 +113,16 @@
   /** A model picked from the list; otherwise the one read last is shown */
   let picked = $state<string | null>(null);
   const models = $derived([...new Set(history.map((r) => r.model))]);
-  const model = $derived(picked ?? status?.model ?? history.at(-1)?.model ?? null);
+  // The connected camera comes before the one read last, also while it is read
+  const attached = $derived(connected ? camera.model : null);
+  const model = $derived(picked ?? status?.model ?? attached ?? history.at(-1)?.model ?? null);
   // Counts of different cameras do not belong in one chart
   const own = $derived(history.filter((r) => r.model === model));
   const latest = $derived(own.at(-1));
   /** What was read just now belongs to the camera on screen */
   const live = $derived(connected && status && status.model === model ? status : null);
-  // The count just read still shows if it could not be saved
-  const count = $derived(latest?.count ?? live?.count ?? null);
-  const lowBattery = $derived(live?.battery === 'Low' || live?.battery === '25%');
-  const lowCard = $derived(
-    live?.free != null && live.total != null && live.free / live.total < 0.1,
-  );
+  // What was just read comes first, whether or not it could be saved
+  const count = $derived(live?.count ?? latest?.count ?? null);
   // The app can stay open past midnight
   const today = () => formatDateTime(Date.now() / 1000).slice(0, 10);
   let day = $state(today());
@@ -119,17 +140,22 @@
       settings,
     ),
   );
-  // Entered by the user; read again when the camera shown changes
+  // Entered in the settings; read again when the camera shown changes
   let entered = $state(0);
   const rated = $derived.by(() => {
     void entered;
     return model ? loadRated(model) : null;
   });
-  function rate(value: number) {
-    if (!model) return;
-    storeRated(model, value);
-    entered += 1;
-  }
+
+  const nickname = $derived.by(() => {
+    void entered;
+    return model ? loadName(model) : null;
+  });
+  const entries = $derived(log.filter((e) => e.model === model));
+  const shutter = $derived.by(() => {
+    void entered;
+    return currentShutter(own, model ? loadReplaced(model) : null);
+  });
 
   /** Why the camera cannot be reached, if that is the problem */
   const unreachable = $derived(
@@ -148,7 +174,7 @@
   }
 
   const warnings = $derived([
-    ...(live ? alerts(live.battery, live.free, live.total) : []),
+    ...(live ? alerts(live.battery, live.free, live.total, settings) : []),
     ...(reminder ? [reminder] : []),
   ]);
 
@@ -159,35 +185,42 @@
   $effect(() => {
     if (arrivals > handled && !busy) {
       handled = arrivals;
-      untrack(read);
+      untrack(() => {
+        if (settings.readOnConnect) {
+          read();
+        } else {
+          // What was read belongs to the connection before this one
+          status = error = warning = picked = null;
+        }
+      });
     }
   });
 
-  async function exportHistory() {
+  // Callers make the text first: a read can finish while the dialog is open
+  // and change the camera shown
+  async function exportCsv(title: string, file: string, csv: string) {
     exported = '';
-    // A read can finish while the dialog is open and change the camera shown
-    const readings = own;
     try {
       const path = await save({
-        title: 'Export the history',
-        defaultPath: 'shutter-history.csv',
+        title,
+        defaultPath: file,
         filters: [{ name: 'CSV', extensions: ['csv'] }],
       });
       if (!path) return;
-      await saveCsv(path, historyCsv(readings));
+      await saveCsv(path, csv);
       exported = `Exported to ${path}`;
     } catch (e) {
       error = asError(e);
     }
   }
 
-  async function read() {
+  async function read(syncClock = settings.clockSync) {
     busy = true;
     error = warning = null;
     status = null;
     picked = null;
     try {
-      const result = await readShutter(settings.clockSync);
+      const result = await readShutter(syncClock);
       history = result.history;
       status = result;
       readAt = Date.now() / 1000;
@@ -203,6 +236,13 @@
   }
 </script>
 
+{#snippet exportButton(run: () => void)}
+  <button class="export" aria-label="Export CSV" title="Export CSV" onclick={run}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d={EXPORT} /></svg>
+  </button>
+  {#if exported}<p class="muted small" role="status">{exported}</p>{/if}
+{/snippet}
+
 <header>
   <nav aria-label="Views">
     {#each TABS as item (item.name)}
@@ -210,24 +250,18 @@
         aria-label={item.name}
         title={item.name}
         aria-current={tab === item.name ? 'page' : undefined}
-        onclick={() => (tab = item.name)}
+        onclick={() => {
+          tab = item.name;
+          exported = '';
+        }}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={item.icon} /></svg>
       </button>
     {/each}
   </nav>
-  <button
-    aria-label="Export CSV"
-    title="Export CSV"
-    onclick={exportHistory}
-    disabled={!own.length}
-  >
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d={EXPORT} /></svg>
-  </button>
 </header>
 
 <main>
-  {#if exported}<p class="muted small" role="status">{exported}</p>{/if}
   {#if warnings.length}
     <p class="alert" role="status">{warnings.join(' · ')}</p>
   {/if}
@@ -242,7 +276,7 @@
       onchange={(e) => (picked = e.currentTarget.value)}
     >
       {#each models as name (name)}
-        <option>{name}</option>
+        <option value={name}>{loadName(name) ?? name}</option>
       {/each}
     </select>
   {/if}
@@ -258,7 +292,10 @@
         <dl class="facts">
           <div>
             <dt>Camera model</dt>
-            <dd>{model ?? (camera.model || 'No camera')}</dd>
+            <dd>{nickname ?? model ?? (camera.model || 'No camera')}</dd>
+            {#if nickname}
+              <dd class="muted small">{model}</dd>
+            {/if}
             {#if !live}
               <dd class="muted small">
                 {#if camera.status === 'connecting'}
@@ -288,15 +325,15 @@
             <dd class="count">{count?.toLocaleString('en-US') ?? '–'}</dd>
           </div>
           {#if model && count !== null}
-            <Life {count} {rated} />
+            <Life count={Math.max(count - shutter.base, 0)} {rated} />
           {/if}
         </dl>
         <dl class="state">
-          <div class={{ low: lowBattery }}>
+          <div class={{ low: live && lowBattery(live.battery, settings.batteryAlert) }}>
             <dt>Battery</dt>
             <dd>{live?.battery ?? '–'}</dd>
           </div>
-          <div class={{ low: lowCard }}>
+          <div class={{ low: live && lowCard(live.free, live.total, settings.cardAlert) }}>
             <dt>Card free</dt>
             <dd title={live?.total != null ? `of ${formatGigabytes(live.total)}` : undefined}>
               {live && live.free !== null ? formatGigabytes(live.free) : '–'}
@@ -312,10 +349,10 @@
             >
               {#if live?.clock.status === 'synced'}
                 Synced
-              {:else if live?.clock.status === 'failed'}
-                Not synced
+              {:else if connected}
+                <button class="sync" onclick={() => read(true)} disabled={busy}>Sync</button>
               {:else}
-                {!settings.clockSync ? 'Off' : '–'}
+                –
               {/if}
             </dd>
           </div>
@@ -328,7 +365,7 @@
           class={['read', { busy }]}
           aria-label={busy ? 'Reading…' : 'Read from camera'}
           title="Read from camera"
-          onclick={read}
+          onclick={() => read()}
           disabled={busy}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -354,7 +391,7 @@
         <tbody>
           {#each own.map((r, i) => ({ ...r, change: i ? r.count - own[i - 1].count : null })).reverse() as row}
             <tr>
-              <td>{formatDateTime(row.time).slice(0, 10)}</td>
+              <td>{formatDateTime(row.time)}</td>
               <td>{row.count.toLocaleString('en-US')}</td>
               <td>{row.change === null ? '' : `+${row.change}`.replace('+-', '-')}</td>
             </tr>
@@ -366,10 +403,10 @@
     {/if}
   {:else if tab === 'Chart'}
     {#if own.length}
-      <Chart readings={own} {rated} />
-      {#if model}
-        <RatedLife {model} {rated} onrate={rate} />
-      {/if}
+      <Chart readings={own} {rated} since={shutter.readings} base={shutter.base} />
+      {@render exportButton(() =>
+        exportCsv('Export the history', 'shutter-history.csv', historyCsv(own)),
+      )}
     {:else}
       <p class="muted">No readings yet</p>
     {/if}
@@ -378,8 +415,13 @@
   <div hidden={tab !== 'Care'}>
     {#if model}
       {#key model}
-        <Maintenance {model} {drafts} {edits} {history} {day} bind:log />
+        <Maintenance {model} name={nickname ?? model} {drafts} {edits} {history} {day} bind:log />
       {/key}
+      {#if entries.length}
+        {@render exportButton(() =>
+          exportCsv('Export the maintenance log', 'maintenance.csv', maintenanceCsv(entries)),
+        )}
+      {/if}
     {:else}
       <p class="muted">No camera read yet</p>
     {/if}
@@ -394,8 +436,6 @@
 
 <style>
   header {
-    display: flex;
-    justify-content: space-between;
     padding: 6px 12px;
     border-bottom: 1px solid var(--line);
   }
@@ -418,6 +458,7 @@
     color: var(--ink);
   }
   header svg,
+  .export svg,
   .read svg {
     width: 18px;
     height: 18px;
@@ -491,6 +532,14 @@
   .low dd {
     color: var(--danger);
   }
+  .export {
+    align-self: flex-end;
+    margin-left: auto;
+  }
+  .sync {
+    padding: 0 8px;
+  }
+  .export,
   .read {
     display: grid;
     place-items: center;

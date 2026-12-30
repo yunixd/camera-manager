@@ -25,6 +25,8 @@ mockIPC(async (command, args) => {
     if (command === 'get_history' || command === 'get_maintenance') return [];
   }
   switch (command) {
+    case 'plugin:app|set_app_theme':
+      return;
     case 'plugin:app|version':
       return '0.1.0';
     case 'attached_camera':

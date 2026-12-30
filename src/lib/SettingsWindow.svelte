@@ -2,11 +2,31 @@
   import { getVersion } from '@tauri-apps/api/app';
   import { emit } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import { DEFAULTS, loadSettings, storeSettings, type Settings } from './settings';
+  import { asError, getHistory, type CommandError } from './api';
+  import { loadName, storeName } from './cameras';
+  import Problem from './Problem.svelte';
+  import { formatDateTime } from './format';
+  import { loadRated, loadReplaced, storeRated, storeReplaced, type Replacement } from './life';
+  import {
+    APPEARANCES,
+    applyAppearance,
+    BATTERY_ALERTS,
+    CARD_ALERTS,
+    DEFAULTS,
+    loadSettings,
+    storeSettings,
+    type Settings,
+  } from './settings';
 
   const PANES = [
     // Icons are drawn on a 24 x 24 grid
     { id: 'general', label: 'General', icon: 'M4 7h9m4 0h3M4 17h3m4 0h9M15 5v4M9 15v4' },
+    {
+      id: 'camera',
+      label: 'Camera',
+      icon: 'M3 8h4l2-3h6l2 3h4v11H3zM12 10a3.5 3.5 0 100 7 3.5 3.5 0 000-7z',
+    },
+    { id: 'alerts', label: 'Alerts', icon: 'M6 17V11a6 6 0 0112 0v6l2 2H4zM10 22h4' },
     { id: 'cleaning', label: 'Cleaning', icon: 'M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z' },
     { id: 'about', label: 'About', icon: 'M12 3a9 9 0 100 18 9 9 0 000-18zm0 8v6m0-10v.01' },
   ] as const;
@@ -23,6 +43,80 @@
     // The main window applies it at once
     emit('settings-changed', $state.snapshot(settings));
   }
+
+  /** The cameras read so far */
+  let cameras = $state<
+    {
+      model: string;
+      name: string;
+      rated: number | null;
+      /** The count read last */
+      count: number;
+      replaced: Replacement | null;
+    }[]
+  >([]);
+  /** The camera whose reset is waiting to be confirmed */
+  let resetting = $state<string | null>(null);
+  let error = $state<CommandError | null>(null);
+  // Read again each time, as a camera may have been read since
+  $effect(() => {
+    if (pane !== 'camera') return;
+    getHistory().then(
+      (history) => {
+        error = null;
+        const models = [...new Set(history.map((r) => r.model))];
+        cameras = models.map((model) => ({
+          model,
+          name: loadName(model) ?? '',
+          rated: loadRated(model),
+          count: history.findLast((r) => r.model === model)!.count,
+          replaced: loadReplaced(model),
+        }));
+      },
+      (e) => (error = asError(e)),
+    );
+  });
+
+  function rate(model: string, input: HTMLInputElement) {
+    // An empty field goes back to the reference rating
+    const value = Math.round(Number(input.value));
+    storeRated(model, value);
+    input.value = String(loadRated(model) ?? '');
+    emit('camera-changed', { model, rated: value });
+  }
+
+  function rename(model: string, name: string) {
+    storeName(model, name);
+    emit('camera-changed', { model, name });
+  }
+
+  function replace(camera: (typeof cameras)[number], replaced: Replacement | null) {
+    camera.replaced = replaced;
+    storeReplaced(camera.model, replaced);
+    emit('camera-changed', { model: camera.model, replaced });
+  }
+
+  function reset(camera: (typeof cameras)[number]) {
+    if (resetting !== camera.model) {
+      resetting = camera.model;
+      return;
+    }
+    resetting = null;
+    replace(camera, { time: Math.floor(Date.now() / 1000), count: camera.count });
+  }
+
+  const alertLevels = [
+    {
+      key: 'batteryAlert',
+      label: 'Low battery',
+      choices: BATTERY_ALERTS.map((v) => [v, v ? `${v}% or less` : 'Only "Low"'] as const),
+    },
+    {
+      key: 'cardAlert',
+      label: 'Card almost full',
+      choices: CARD_ALERTS.map((v) => [v, `Under ${v}% free`] as const),
+    },
+  ] as const;
 
   const positive = (value: number) => Number.isInteger(value) && value > 0;
 
@@ -64,6 +158,32 @@
       {#if pane === 'general'}
         <div class="group">
           <label class="row">
+            <span>Appearance</span>
+            <select
+              value={settings.appearance}
+              onchange={(e) => {
+                const appearance = e.currentTarget.value as Settings['appearance'];
+                change({ appearance });
+                applyAppearance(appearance);
+              }}
+            >
+              {#each APPEARANCES as value (value)}
+                <option {value}>{value[0].toUpperCase() + value.slice(1)}</option>
+              {/each}
+            </select>
+          </label>
+        </div>
+        <div class="group">
+          <label class="row">
+            <span>Read on connect</span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={settings.readOnConnect}
+              onchange={(e) => change({ readOnConnect: e.currentTarget.checked })}
+            />
+          </label>
+          <label class="row">
             <span>Sync the camera clock</span>
             <input
               type="checkbox"
@@ -72,6 +192,70 @@
               onchange={(e) => change({ clockSync: e.currentTarget.checked })}
             />
           </label>
+        </div>
+      {:else if pane === 'camera'}
+        {#if error}
+          <Problem {error} />
+        {:else if !cameras.length}
+          <p class="intro">No camera read yet</p>
+        {/if}
+        {#each error ? [] : cameras as camera (camera.model)}
+          <div class="group">
+            <div class="row"><span>{camera.model}</span></div>
+            <label class="row">
+              <span>Name</span>
+              <input
+                class="nickname"
+                maxlength="40"
+                value={camera.name}
+                oninput={(e) => rename(camera.model, e.currentTarget.value)}
+              />
+            </label>
+            <label class="row">
+              <span>Rated shutter life</span>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                value={camera.rated ?? ''}
+                onchange={(e) => rate(camera.model, e.currentTarget)}
+              />
+            </label>
+            <div class="row">
+              <span>Shutter replaced</span>
+              {#if camera.replaced}
+                <span class="value">
+                  {formatDateTime(camera.replaced.time).slice(0, 10)} at
+                  {camera.replaced.count.toLocaleString('en-US')}
+                </span>
+                <button onclick={() => replace(camera, null)}>Undo</button>
+              {:else}
+                <button onclick={() => reset(camera)} onblur={() => (resetting = null)}>
+                  {resetting === camera.model ? 'Confirm reset' : 'Reset'}
+                </button>
+              {/if}
+            </div>
+          </div>
+        {/each}
+      {:else if pane === 'alerts'}
+        <div class="group">
+          {#each alertLevels as alert (alert.key)}
+            <label class="row">
+              <span>{alert.label}</span>
+              <select
+                value={String(settings[alert.key])}
+                onchange={(e) => {
+                  const value = e.currentTarget.value;
+                  change({ [alert.key]: value === 'null' ? null : Number(value) });
+                }}
+              >
+                <option value="null">Off</option>
+                {#each alert.choices as [value, label] (value)}
+                  <option value={String(value)}>{label}</option>
+                {/each}
+              </select>
+            </label>
+          {/each}
         </div>
       {:else if pane === 'cleaning'}
         {#each reminders as reminder (reminder.key)}
@@ -210,6 +394,13 @@
   .selectable {
     -webkit-user-select: text;
     user-select: text;
+  }
+  .row .value {
+    margin-left: auto;
+  }
+  .nickname {
+    width: 200px;
+    text-align: right;
   }
   input[type='number'] {
     width: 96px;

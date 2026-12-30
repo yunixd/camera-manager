@@ -19,7 +19,7 @@ pub use eos::{
     Clock, Probe, ShutterReport, probe, read_shutter_count, read_shutter_count_and_sync,
 };
 pub use error::Error;
-pub use identify::read_model;
+pub use identify::read_identity;
 pub use owner::{Owner, read_owner, write_owner};
 pub use session::{Session, Transport};
 pub use storage::Storage;

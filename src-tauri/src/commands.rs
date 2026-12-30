@@ -1,7 +1,9 @@
 //! What the window can ask for. Every USB operation runs off the main thread,
 //! one at a time.
 
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,7 +13,9 @@ use camera_core::{
     remove_entry, update_entry,
 };
 use canon_ptp::usb::{self, UsbTransport};
-use canon_ptp::{Clock, Error, Owner, read_model, read_shutter_count, read_shutter_count_and_sync};
+use canon_ptp::{
+    Clock, Error, Owner, read_identity, read_shutter_count, read_shutter_count_and_sync,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
@@ -231,7 +235,8 @@ pub async fn read_shutter(
         // The count itself is still worth showing if saving it failed
         let history = history.unwrap_or_else(|e| {
             warnings.push(format!("The reading was not saved: {e}"));
-            Vec::new()
+            // Keep showing what was saved before
+            load_history(&path).unwrap_or_default()
         });
         Ok(ShutterDto {
             model: name.unwrap_or_else(|()| report.model.clone()),
@@ -257,9 +262,19 @@ pub fn attached_camera() -> Result<Option<String>, CommandError> {
     Ok(usb::attached()?)
 }
 
+/// The name the connected camera's records are kept under.
 #[tauri::command]
-pub async fn identify_camera(state: State<'_, Arc<AppState>>) -> Result<String, CommandError> {
-    with_camera(&state, |_| Ok(read_model(UsbTransport::open()?)?)).await
+pub async fn identify_camera(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, CommandError> {
+    let cameras = history_path(&app)?.with_file_name("cameras.json");
+    with_camera(&state, move |_| {
+        let (model, serial) = read_identity(UsbTransport::open()?)?;
+        // A damaged list is reported when the camera is read
+        Ok(camera_name(&cameras, &model, serial.as_str()).unwrap_or(model))
+    })
+    .await
 }
 
 #[derive(Serialize, Deserialize)]
@@ -403,16 +418,48 @@ pub fn save_csv(path: PathBuf, contents: String) -> Result<(), CommandError> {
     if !path.is_absolute() || !csv {
         return Err(other("Choose a file name ending in .csv"));
     }
-    // Write aside and rename, so a failure leaves an earlier export intact
-    let temp = path.with_extension("csv.tmp");
-    std::fs::write(&temp, contents)
-        .and_then(|()| std::fs::rename(&temp, &path))
-        .map_err(other)
+    replace_file(&path, &contents).map_err(other)
+}
+
+/// Writes aside and renames, so that a failure leaves an earlier file intact.
+/// The temporary file is always a new one, never one that happens to be there.
+fn replace_file(path: &Path, contents: &str) -> io::Result<()> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{}-{nanos}.tmp", std::process::id()));
+    let temp = PathBuf::from(name);
+    let mut file = File::create_new(&temp)?;
+    let written = file
+        .write_all(contents.as_bytes())
+        .and_then(|()| std::fs::rename(&temp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
 }
 
 #[cfg(test)]
 mod tests {
-    use super::masked;
+    use super::{masked, replace_file};
+
+    #[test]
+    fn replaces_a_file_without_touching_its_neighbours() {
+        let dir = std::env::temp_dir().join(format!("camera-manager-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("export.csv");
+        let neighbour = dir.join("export.csv.tmp");
+        std::fs::write(&target, "old").unwrap();
+        std::fs::write(&neighbour, "mine").unwrap();
+
+        replace_file(&target, "new").unwrap();
+
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(&neighbour).unwrap(), "mine");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn shows_only_the_end_of_a_serial_number() {
