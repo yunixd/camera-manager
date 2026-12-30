@@ -1,11 +1,10 @@
-# Publishes a release when a version tag such as v0.2.0 is pushed.
-# A manual run only builds the archive, to check the build without releasing.
+# Publishes a release when a version tag such as v0.2.0 is pushed. Homebrew
+# builds the app from the tagged source, so nothing is built for macOS here.
 name: Release
 
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,35 +15,28 @@ concurrency:
 
 jobs:
   # Runs the dependencies' build scripts, so it gets no write access or secrets.
-  build:
-    # Apple silicon runners are often unavailable, so cross-compile on Intel
-    runs-on: macos-15-intel
+  test:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
       - name: Check that the tag matches the app version
-        if: github.ref_type == 'tag'
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "::error::tag $GITHUB_REF_NAME does not match version $version"
             exit 1
           fi
-      - run: mise exec -- rustup target add aarch64-apple-darwin
       - run: mise run setup
-      - run: mise run test
-      - run: mise run package
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: app
-          path: target/dist/Camera-Manager-*-arm64.zip
-          if-no-files-found: error
+      # The app itself needs macOS; the camera and record code do not
+      - run: cargo test -p canon-ptp -p camera-core
+      - run: npm test
+      - run: sh scripts/update-formula.test.sh
 
   publish:
-    needs: build
-    if: github.event_name == 'push'
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -52,25 +44,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: app
-          path: dist
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="For Macs with Apple silicon. The app is not notarized by Apple; see the README for how to open it the first time."
-          # A published file is never replaced. On a re-run, the cask gets the
-          # hash of the file that is already there.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            rm dist/*.zip
-            gh release download "$GITHUB_REF_NAME" --pattern '*.zip' --dir dist
-          else
-            gh release create "$GITHUB_REF_NAME" dist/*.zip --verify-tag \
+          notes="Install with Homebrew, which builds the app on your Mac; see the README."
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag \
               --title "Camera Manager ${GITHUB_REF_NAME#v}" --notes "$notes"
           fi
-      - name: Update the Homebrew cask
+      - name: Update the Homebrew formula
         env:
           GH_TOKEN: ${{ github.token }}
           TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
@@ -89,13 +72,17 @@ jobs:
 
           git clone -q git@github.com:yunixd/homebrew-tap.git "$RUNNER_TEMP/tap"
           version=${GITHUB_REF_NAME#v}
-          sha=$(sha256sum dist/*.zip | cut -d' ' -f1)
-          sh scripts/update-cask.sh "$version" "$sha" "$RUNNER_TEMP/tap/Casks/camera-manager.rb"
+          # The commit the tag points to, also for an annotated tag
+          revision=$(git rev-parse HEAD)
+          mkdir -p "$RUNNER_TEMP/tap/Formula"
+          sh scripts/update-formula.sh "$version" "$revision" "$RUNNER_TEMP/tap/Formula/camera-manager.rb"
 
           cd "$RUNNER_TEMP/tap"
-          git add Casks/camera-manager.rb
+          git add Formula/camera-manager.rb
+          # The cask that shipped a built app gives way to the formula
+          git rm -q --ignore-unmatch Casks/camera-manager.rb
           if git diff --cached --quiet; then
-            echo "The cask is already up to date"
+            echo "The formula is already up to date"
             exit 0
           fi
           git config user.name "github-actions[bot]"

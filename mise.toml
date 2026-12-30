@@ -4,7 +4,7 @@ rust = { version = "1.101.0", components = "rustfmt,clippy" }
 
 [tasks.test]
 description = "Run the tests (no camera needed)"
-run = ["cargo test --workspace", "npm test", "sh scripts/update-cask.test.sh"]
+run = ["cargo test --workspace", "npm test", "sh scripts/update-formula.test.sh"]
 
 [tasks.lint]
 description = "Check formatting, clippy and types"
@@ -29,7 +29,3 @@ run = "npm run tauri dev"
 [tasks.app]
 description = "Build Camera Manager.app (target/release/bundle/macos)"
 run = "npm run tauri build"
-
-[tasks.package]
-description = "Build the release archive (target/dist)"
-run = "./scripts/package.sh"

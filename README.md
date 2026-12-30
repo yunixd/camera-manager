@@ -52,16 +52,15 @@ So far it has been tested only on the EOS Kiss X4 (550D / Rebel T2i).
 ## Install
 
 ```sh
-brew install --cask yunixd/tap/camera-manager
+brew install yunixd/tap/camera-manager
+ln -sfn "$(brew --prefix)/opt/camera-manager/Camera Manager.app" /Applications/
 ```
 
-The app is not notarized by Apple, so macOS blocks it the first time:
+Homebrew builds the app on your Mac, which takes a few minutes and needs the
+Xcode command line tools. Node and Rust are installed for the build if they are
+missing. The `ln` line adds the app to Applications and is needed only once.
 
-1. Open Camera Manager and close the warning.
-2. Open System Settings, then Privacy & Security.
-3. Next to the message about Camera Manager, choose Open Anyway.
-
-If you prefer not to do this, build the app from source.
+To update, run `brew update && brew upgrade camera-manager`.
 
 ## Use
 
@@ -90,9 +89,10 @@ changing the clock or any other setting.
    `package.json`, and commit.
 2. Push a tag for it, for example `git tag v0.2.0 && git push origin v0.2.0`.
 
-GitHub Actions then tests and builds the app, creates the release and updates
-the cask in [yunixd/homebrew-tap](https://github.com/yunixd/homebrew-tap). It
-writes to the tap with a deploy key stored in the `TAP_DEPLOY_KEY` secret.
+GitHub Actions then runs the tests, creates the release and updates the formula
+in [yunixd/homebrew-tap](https://github.com/yunixd/homebrew-tap). It writes to
+the tap with a deploy key stored in the `TAP_DEPLOY_KEY` secret. The app itself
+is not built there, so run `mise run test` and `mise run app` on a Mac first.
 
 ## Data
 
@@ -102,5 +102,4 @@ JSON files in
 
 ## License
 
-[MIT](LICENSE). Licenses of third-party software are included inside the app
-bundle.
+[MIT](LICENSE).
