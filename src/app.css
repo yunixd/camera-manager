@@ -1,0 +1,47 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#eef0f2, #17191c);
+  --surface: light-dark(#fcfcfb, #1f2226);
+  --ink: light-dark(#1d2126, #e8eaed);
+  --muted: light-dark(#59616b, #a1a9b3);
+  --line: light-dark(#d8dce1, #353a41);
+  --data: light-dark(#2a78d6, #3987e5);
+  --primary: #1f63b5;
+  --danger: light-dark(#c0392b, #e66a5c);
+  font: 13px/1.45 -apple-system, system-ui, sans-serif;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  height: 100vh;
+  background: var(--bg);
+  color: var(--ink);
+  user-select: none;
+}
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 12px;
+}
+button.primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+button:disabled {
+  opacity: 0.5;
+}
+button:focus-visible {
+  outline: 2px solid var(--data);
+  outline-offset: 2px;
+}

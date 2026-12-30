@@ -1,0 +1,39 @@
+[tools]
+node = "24.24.0"
+rust = { version = "1.101.0", components = "rustfmt,clippy" }
+
+[tasks.test]
+description = "Run the tests (no camera needed)"
+run = ["cargo test --workspace", "npm test"]
+
+[tasks.lint]
+description = "Check formatting, clippy and types"
+run = ["cargo fmt --all --check", "cargo clippy --workspace --all-targets -- -D warnings", "npm run check"]
+
+[tasks.build]
+description = "Build the workspace"
+run = "cargo build --workspace"
+
+[tasks.shutter]
+description = "Read the shutter count from the connected camera"
+run = "cargo run -q -p camera-cli -- shutter"
+
+[tasks.photos]
+description = "List the photos on the connected camera"
+run = "cargo run -q -p camera-cli -- photos"
+
+[tasks.exif]
+description = "Show the shooting info of local files"
+run = "cargo run -q -p camera-cli -- exif"
+
+[tasks.setup]
+description = "Install the frontend packages"
+run = "npm ci"
+
+[tasks.dev]
+description = "Run the app in development mode"
+run = "npm run tauri dev"
+
+[tasks.app]
+description = "Build Camera Manager.app (target/release/bundle/macos)"
+run = "npm run tauri build"

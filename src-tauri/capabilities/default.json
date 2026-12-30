@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The main window: core features and the file dialogs",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:allow-save"]
+}

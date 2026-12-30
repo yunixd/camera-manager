@@ -1,0 +1,17 @@
+[package]
+name = "camera-manager"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+camera-core = { path = "../crates/camera-core" }
+canon-ptp = { path = "../crates/canon-ptp" }
+ctrlc = { version = "3.5.4", features = ["termination"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
