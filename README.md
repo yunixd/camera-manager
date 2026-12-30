@@ -1,9 +1,13 @@
 # Camera Manager
 
-A small macOS app for looking after a Canon EOS camera over USB. It was built
-for the EOS Kiss X4 (550D / Rebel T2i).
+A small macOS app for looking after a Canon EOS camera over USB.
 
 This is an unofficial project. It is not affiliated with or endorsed by Canon.
+
+![Camera Manager showing the shutter count, battery, card space, clock,
+firmware and count history](docs/screenshot.png)
+
+The screenshot shows sample data.
 
 ## Features
 
@@ -26,7 +30,14 @@ shooting settings. All data stays on your Mac.
 - A Mac with Apple silicon
 - A Canon EOS camera and a USB cable
 
-Only the EOS Kiss X4 has been tried. Other Canon EOS models may not work.
+## Supported cameras
+
+The app is not tied to one model. It is meant for any Canon EOS camera that
+supports Canon's remote operations over USB. Some models may not report every
+value, such as the shutter count. The life scale knows the rated cycles of some
+models; for others you can enter the number yourself.
+
+So far it has been tested only on the EOS Kiss X4 (550D / Rebel T2i).
 
 ## Install
 
